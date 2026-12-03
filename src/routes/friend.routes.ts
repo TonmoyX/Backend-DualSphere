@@ -4,6 +4,7 @@ import { requireAuth } from '../middleware/auth.middleware.js';
 import { friendLimiter } from '../middleware/rateLimit.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { friendService } from '../services/friend.service.js';
+import { assertVerifiedEmail } from '../lib/verified.js';
 import * as v from '../validators/index.js';
 
 export const friendRoutes = Router();
@@ -24,6 +25,7 @@ friendRoutes.post('/suggestions/:id/dismiss', validate({ params: v.idParam }), a
 });
 
 friendRoutes.post('/requests/:id', friendLimiter, validate({ params: v.idParam }), async (req, res) => {
+  assertVerifiedEmail(req.user!, 'send friend requests');
   res.json(await friendService.send(req.user!.id, req.validated!.params.id));
 });
 friendRoutes.delete('/requests/:id', validate({ params: v.idParam }), async (req, res) => {

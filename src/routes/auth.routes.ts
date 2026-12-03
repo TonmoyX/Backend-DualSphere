@@ -37,7 +37,7 @@ r.post('/verify-email', validate({ body: v.tokenSchema }), async (req, res) => {
   res.json(await authService.verifyEmail(req.body.token));
 });
 
-r.post('/resend-verification', requireAuth, async (req, res) => {
+r.post('/resend-verification', requireAuth, authLimiter, async (req, res) => {
   await authService.resendVerification(req.user!.id);
   res.json({ ok: true });
 });

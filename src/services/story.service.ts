@@ -3,6 +3,7 @@
 // Visible to: the author, their friends, and everyone for "public" stories.
 // ═══════════════════════════════════════════════════════════════
 import { one, query } from '../config/db.js';
+import { assertVerifiedEmail } from '../lib/verified.js';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { emit } from '../lib/realtime.js';
@@ -53,6 +54,7 @@ async function loadVisible(storyId: string, viewerId: string) {
 
 export const storyService = {
   async create(user: AuthUser, input: { mediaId?: string; text?: string; background?: string; audience: 'friends' | 'public' }) {
+    assertVerifiedEmail(user, 'share stories');
     let kind: 'image' | 'video' | 'text' = 'text';
     let mediaUrl: string | null = null;
     let mediaId: string | null = null;

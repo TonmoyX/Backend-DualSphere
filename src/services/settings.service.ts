@@ -70,7 +70,7 @@ export const DEFAULT_SETTINGS: Settings = {
     mediaUploadsEnabled: true,
     messagingEnabled: true,
     videoUploadsEnabled: true,
-    requireEmailVerification: false,
+    requireEmailVerification: true,
     maintenanceMode: false,
     maintenanceMessage: 'We are performing scheduled maintenance. Back shortly!',
   },

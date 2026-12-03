@@ -52,7 +52,11 @@ const schema = z.object({
   TURN_USERNAME: z.string().optional(),
   TURN_CREDENTIAL: z.string().optional(),
 
-  // SMTP (optional — emails are logged to console when unset)
+  // Email. Pick ONE: BREVO_API_KEY or RESEND_API_KEY (HTTPS — works on hosts that block SMTP ports, e.g. Render),
+  // or SMTP_*. With none set, emails are only printed to the server log (development).
+  BREVO_API_KEY: z.string().optional(),
+  RESEND_API_KEY: z.string().optional(),
+  // SMTP (optional)
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().optional(),
   SMTP_USER: z.string().optional(),

@@ -5,6 +5,7 @@
 // ═══════════════════════════════════════════════════════════════
 import type { PoolClient } from 'pg';
 import { one, query, tx } from '../config/db.js';
+import { assertVerifiedEmail } from '../lib/verified.js';
 import { AppError, badRequest, forbidden, notFound } from '../lib/errors.js';
 import { emit, forgetMembership, isOnline } from '../lib/realtime.js';
 import { cleanText } from '../lib/text.js';
@@ -316,6 +317,7 @@ export const messageService = {
 
   /** One other user → (re)open the 1:1 chat. Several → new group. */
   async create(user: AuthUser, userIds: string[], title?: string) {
+    assertVerifiedEmail(user, 'start chats');
     assertEnabled();
     const others = [...new Set(userIds)].filter((id) => id !== user.id);
     if (others.length === 0) throw badRequest('NO_RECIPIENTS', 'Choose at least one person');
@@ -402,6 +404,7 @@ export const messageService = {
     input: { content?: string; mediaIds?: string[]; replyToId?: string | null; heart?: boolean; clientId?: string; voiceDuration?: number; storyRef?: Record<string, unknown> | null; anonymous?: boolean },
   ) {
     assertEnabled();
+    assertVerifiedEmail(user, 'send messages');
     const conv = await membership(conversationId, user.id);
     // Anonymous sending only makes sense with more than one other person
     if (input.anonymous && !conv.is_group) throw badRequest('ANON_GROUP_ONLY', 'Anonymous messages are only available in group chats');

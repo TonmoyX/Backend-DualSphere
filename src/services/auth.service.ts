@@ -5,6 +5,7 @@ import { one, query, tx } from '../config/db.js';
 import { env, isProd } from '../config/env.js';
 import { aesDecrypt, aesEncrypt, hashIp, randomToken, sha256 } from '../lib/crypto.js';
 import { AppError, badRequest, conflict, forbidden, unauthorized } from '../lib/errors.js';
+import { assertDeliverableEmail } from '../lib/email-check.js';
 import { signAccessToken, signMfaChallenge, verifyMfaChallenge } from '../lib/jwt.js';
 import { logger } from '../lib/logger.js';
 import { mailTemplates, sendMail } from '../lib/mailer.js';
@@ -81,7 +82,7 @@ async function checkDevice(req: Request, user: { id: string; email: string; role
     const ua = String(req.headers['user-agent'] ?? 'unknown').slice(0, 120);
     await notificationService.create({ userId: user.id, type: 'security', message: `New sign-in from ${ua}` });
     const t = mailTemplates.newDevice(new Date().toUTCString(), ua);
-    void sendMail(user.email, t.subject, t.text);
+    void sendMail(user.email, t.subject, t.text, t.html);
     await auditService.log({ actorId: user.id, actorRole: user.role, action: 'NEW_DEVICE_LOGIN', targetId: user.id, targetType: 'user', metadata: { ipHash: hashIp(req.ip) } });
   }
 }
@@ -118,6 +119,8 @@ export const authService = {
   async signup(req: Request, res: Response, input: { username: string; email: string; password: string; displayName: string; birthDate: string; gender: string; website?: string }) {
     if (input.website) throw badRequest('INVALID', 'Unable to create account'); // honeypot
     if (!getSettings().features.registrationEnabled) throw forbidden('REGISTRATION_CLOSED', 'Registration is currently closed');
+    // Only real inboxes: no disposable domains, and the domain must accept mail (MX). The link proves the rest.
+    await assertDeliverableEmail(input.email);
 
     const clash = await one<{ username_taken: boolean; email_taken: boolean }>(
       `SELECT bool_or(lower(username) = lower($1)) AS username_taken, bool_or(lower(email) = lower($2)) AS email_taken
@@ -136,7 +139,7 @@ export const authService = {
 
     const token = await issueEmailToken(user!.id, 'verify');
     const t = mailTemplates.verify(`${env.FRONTEND_URL}/verify-email?token=${token}`);
-    void sendMail(user!.email, t.subject, t.text);
+    void sendMail(user!.email, t.subject, t.text, t.html);
 
     await createSession(req, res, user!);
     await query(`INSERT INTO known_devices (user_id, fingerprint) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [user!.id, deviceFingerprint(req)]);
@@ -249,7 +252,9 @@ export const authService = {
     if (!u || u.is_verified) return;
     const token = await issueEmailToken(userId, 'verify');
     const t = mailTemplates.verify(`${env.FRONTEND_URL}/verify-email?token=${token}`);
-    await sendMail(u.email, t.subject, t.text);
+    if (!(await sendMail(u.email, t.subject, t.text, t.html))) {
+      throw new AppError(503, 'EMAIL_NOT_SENT', "We couldn't send the email right now. Try again in a few minutes.");
+    }
   },
 
   /** Always succeeds — never reveals whether an email is registered. */
@@ -258,7 +263,7 @@ export const authService = {
     if (!u) return;
     const token = await issueEmailToken(u.id, 'reset');
     const t = mailTemplates.reset(`${env.FRONTEND_URL}/reset-password?token=${token}`);
-    await sendMail(u.email, t.subject, t.text);
+    await sendMail(u.email, t.subject, t.text, t.html);
   },
 
   async resetPassword(token: string, password: string) {
