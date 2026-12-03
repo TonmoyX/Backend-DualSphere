@@ -90,9 +90,21 @@ export async function deleteEmptyPosts(postIds: string[]) {
   return rows.map((r) => r.id);
 }
 
+/**
+ * Where the browser should PUT uploads. PUBLIC_API_URL normally — but if it still points at localhost while the request
+ * reached us on a real host (a deploy whose env wasn't updated), use the address the request actually came in on.
+ */
+function uploadBase(requestBase?: string) {
+  const configured = env.PUBLIC_API_URL.replace(/\/$/, '');
+  const isLocal = (u: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(u);
+  // Public hosts are always served over HTTPS (an http:// upload from an https page would be blocked)
+  if (requestBase && isLocal(configured) && !isLocal(requestBase)) return requestBase.replace(/^http:\/\//i, 'https://');
+  return configured;
+}
+
 export const mediaService = {
   /** Step 1: reserve an object key and return a direct-upload URL (R2 presigned PUT, or signed local URL). */
-  async presign(userId: string, input: { filename: string; contentType: string; size: number; purpose: 'post' | 'avatar' | 'cover' | 'message' | 'story' | 'community' | 'ad' | 'group' }) {
+  async presign(userId: string, input: { filename: string; contentType: string; size: number; purpose: 'post' | 'avatar' | 'cover' | 'message' | 'story' | 'community' | 'ad' | 'group' }, requestBase?: string) {
     const s = getSettings();
     if (!s.features.mediaUploadsEnabled) throw forbidden('UPLOADS_DISABLED', 'Media uploads are disabled');
     const info = MIME[input.contentType];
@@ -119,7 +131,7 @@ export const mediaService = {
     // R2 direct upload needs a bucket CORS rule; by default the browser uploads to the API, which writes to R2
     const uploadUrl = storageDriver === 'r2' && env.R2_DIRECT_UPLOAD === 'true'
       ? await presignPut(key, input.contentType, input.size)
-      : `${env.PUBLIC_API_URL}/api/v1/media/local-upload?token=${encodeURIComponent(signUploadToken(key, m!.id, maxBytes, input.contentType))}`;
+      : `${uploadBase(requestBase)}/api/v1/media/local-upload?token=${encodeURIComponent(signUploadToken(key, m!.id, maxBytes, input.contentType))}`;
 
     return { mediaId: m!.id, uploadUrl, method: 'PUT' as const, headers: { 'Content-Type': input.contentType }, publicUrl: url, storage: storageDriver };
   },

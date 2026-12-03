@@ -140,7 +140,8 @@ notificationRoutes.post('/read', validate({ body: z.object({ ids: z.array(v.uuid
 // ── /media ──
 export const mediaRoutes = Router();
 mediaRoutes.post('/presign', requireAuth, uploadLimiter, validate({ body: v.presignSchema }), async (req, res) => {
-  res.json(await mediaService.presign(req.user!.id, req.body));
+  // req.protocol honours TRUST_PROXY (https behind Render's proxy)
+  res.json(await mediaService.presign(req.user!.id, req.body, `${req.protocol}://${req.get('host')}`));
 });
 mediaRoutes.post('/:id/complete', requireAuth, validate({ params: v.idParam }), async (req, res) => {
   res.json({ media: await mediaService.complete(req.user!.id, req.validated!.params.id) });
