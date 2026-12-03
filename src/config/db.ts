@@ -9,7 +9,8 @@ pg.types.setTypeParser(1082, (v) => v);
 
 export const pool = new pg.Pool({
   connectionString: env.DATABASE_URL,
-  max: 20,
+  ssl: env.DATABASE_SSL ? { rejectUnauthorized: false } : undefined,
+  max: env.DATABASE_POOL_MAX,
   idleTimeoutMillis: 30_000,
 });
 
