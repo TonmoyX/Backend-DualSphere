@@ -169,12 +169,31 @@ export const userService = {
     return { reels: await hydratePosts(rows, viewer), hasMore, locked: false };
   },
 
+  /**
+   * People search by username OR name. Every word must match the username or the display name, in any order
+   * ("alam morshed" finds "Morshed Alam"; a leading @ is ignored). Best matches first: exact username, exact name,
+   * name/username starting with the query, then the rest by activity.
+   */
   async search(q: string, limit = 10) {
+    const clean = q.trim().replace(/^@/, '').replace(/\s+/g, ' ');
+    const words = clean.split(' ').filter(Boolean).slice(0, 5);
+    if (!words.length) return [];
+    const esc = (w: string) => w.replace(/[%_\\]/g, '\\$&');
+    const params: unknown[] = [clean, `${esc(clean)}%`, limit];
+    const conds = words.map((w) => {
+      params.push(`%${esc(w)}%`);
+      const i = params.length;
+      return `(username ILIKE $${i} OR display_name ILIKE $${i})`;
+    });
     const { rows } = await query(
       `SELECT * FROM users
-        WHERE is_banned = false AND (username ILIKE $1 OR display_name ILIKE $1)
-        ORDER BY (lower(username) = lower($2)) DESC, post_count DESC LIMIT $3`,
-      [`%${q.replace(/[%_\\]/g, '\\$&')}%`, q, limit],
+        WHERE is_banned = false AND ${conds.join(' AND ')}
+        ORDER BY (lower(username) = lower($1)) DESC,
+                 (lower(display_name) = lower($1)) DESC,
+                 (display_name ILIKE $2 OR username ILIKE $2) DESC,
+                 post_count DESC, display_name
+        LIMIT $3`,
+      params,
     );
     return rows.map((r) => ({ ...publicUser(r), bio: r.profile_locked ? '' : r.bio }));
   },
