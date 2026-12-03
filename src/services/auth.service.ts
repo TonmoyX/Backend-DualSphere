@@ -23,10 +23,15 @@ const REFRESH_PATH = '/api/v1/auth';
 const GRACE_MS = 60_000;
 
 function cookieBase(): CookieOptions {
+  const sameSite = env.COOKIE_SAMESITE ?? (isProd ? 'strict' : 'lax');
+  const crossSite = sameSite === 'none';
   return {
     httpOnly: true,
-    secure: isProd,
-    sameSite: isProd ? 'strict' : 'lax',
+    // Browsers only accept SameSite=None on Secure cookies
+    secure: isProd || crossSite,
+    sameSite,
+    // Cross-site: partitioned (CHIPS) so browsers that block third-party cookies still keep it for this site
+    ...(crossSite ? { partitioned: true } : {}),
     domain: env.COOKIE_DOMAIN || undefined,
   };
 }

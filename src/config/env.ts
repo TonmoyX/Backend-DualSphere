@@ -21,6 +21,10 @@ const schema = z.object({
   ADMIN_URL: z.string().default('http://localhost:3001'),
   PUBLIC_API_URL: z.string().default('http://localhost:4000'),
   COOKIE_DOMAIN: z.string().optional(),
+  // Login cookie SameSite. Default: strict in production, lax in development.
+  // Set "none" when the site/admin and the API are on different sites (e.g. separate *.onrender.com
+  // subdomains) — the cookie is then Secure + Partitioned, and CSRF is still blocked by the Origin check.
+  COOKIE_SAMESITE: z.enum(['strict', 'lax', 'none']).optional(),
   TRUST_PROXY: z.coerce.number().default(0),
 
   JWT_ACCESS_SECRET: hex32,
