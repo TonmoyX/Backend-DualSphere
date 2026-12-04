@@ -75,8 +75,9 @@ export const updatePostSchema = z
     content: z.string().max(5000).optional(),
     tagIds: z.array(uuid).max(20).optional(), // replaces the tagged friends
     mediaIds: z.array(uuid).max(10).optional(), // the full final list: keep / add / remove / reorder photos & videos
+    hideLikes: z.boolean().optional(), // author: hide / show who liked it
   })
-  .refine((b) => b.sharePolicy !== undefined || b.content !== undefined || b.tagIds !== undefined || b.mediaIds !== undefined, { message: 'Nothing to update' });
+  .refine((b) => b.sharePolicy !== undefined || b.content !== undefined || b.tagIds !== undefined || b.mediaIds !== undefined || b.hideLikes !== undefined, { message: 'Nothing to update' });
 export const createPostWithModeSchema = createPostSchema.extend({
   mode: z.enum(['identity', 'anonymous']).default('identity'),
 });

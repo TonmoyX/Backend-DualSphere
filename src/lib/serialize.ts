@@ -31,6 +31,8 @@ export interface PublicPost {
   editedAt: string | null;
   /** Distinct people (not the author) who saw the post. */
   viewsCount: number;
+  /** The author hid who liked it (names, list and count) from everyone else. */
+  hideLikes: boolean;
   /** Friends tagged in the post (identity posts only; filled in by hydratePosts). */
   tags: { id: string; username: string; displayName: string }[];
 }
@@ -65,6 +67,7 @@ export function publicPost(row: any, opts: { liked?: boolean; owner?: boolean } 
     editedAt: row.edited_at ? new Date(row.edited_at).toISOString() : null,
     tags: [],
     viewsCount: row.views_count ?? 0,
+    hideLikes: !!row.hide_likes,
   };
 }
 

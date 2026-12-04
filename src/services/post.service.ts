@@ -219,6 +219,42 @@ export const postService = {
     return (await hydratePosts([full], user))[0];
   },
 
+  /** Author only: hide or show who liked the post (Instagram "Hide like count"). */
+  async setHideLikes(postId: string, user: AuthUser, hide: boolean) {
+    const row = await one('SELECT id, visibility, author_id FROM posts WHERE id = $1 AND deleted_at IS NULL', [postId]);
+    if (!row) throw notFound('Post');
+    if (!(await isOwnerOf(row, user))) throw forbidden('NOT_OWNER', 'Only the author can change this');
+    await query('UPDATE posts SET hide_likes = $2 WHERE id = $1', [postId, hide]);
+    return { hideLikes: hide };
+  },
+
+  /**
+   * Who liked a post (Instagram's likes list): friends first, then most recent. Hidden by the author → only the
+   * author can open it. Banned accounts are left out.
+   */
+  async likers(postId: string, viewer: AuthUser | undefined, cursor?: string, limit = 30) {
+    const post = await this.getVisible(postId, viewer);
+    if (post.hide_likes && !(viewer && (await isOwnerOf(post, viewer)))) throw forbidden('LIKES_HIDDEN', 'The author hid who liked this post');
+    const offset = Math.max(0, Number.parseInt(cursor ?? '0', 10) || 0);
+    const { rows } = await query(
+      `SELECT u.id, u.username, u.display_name, u.avatar_url, u.is_verified, l.created_at AS liked_at,
+              ${viewer ? 'EXISTS (SELECT 1 FROM friend_edges f WHERE f.user_id = $2 AND f.friend_id = u.id)' : 'false'} AS is_friend
+         FROM post_likes l JOIN users u ON u.id = l.user_id AND NOT u.is_banned
+        WHERE l.post_id = $1
+        ORDER BY ${viewer ? '(u.id = $2) DESC, is_friend DESC,' : ''} l.created_at DESC
+        LIMIT ${limit + 1} OFFSET ${offset}`,
+      viewer ? [postId, viewer.id] : [postId],
+    );
+    const more = rows.length > limit;
+    return {
+      users: rows.slice(0, limit).map((r) => ({
+        id: r.id, username: r.username, displayName: r.display_name, avatarUrl: r.avatar_url ?? null,
+        isVerified: !!r.is_verified, isFriend: !!r.is_friend, isMe: viewer?.id === r.id, likedAt: new Date(r.liked_at).toISOString(),
+      })),
+      cursor: more ? String(offset + limit) : null,
+    };
+  },
+
   async setSharePolicy(postId: string, user: AuthUser, sharePolicy: SharePolicy) {
     const row = await one('SELECT id, visibility, author_id, is_share, community_id, access FROM posts WHERE id = $1 AND deleted_at IS NULL', [postId]);
     if (!row) throw notFound('Post');
@@ -437,7 +473,9 @@ export const postService = {
       if (result.liked) await notificationService.createAnon({ postId, type: 'like', actorId: user.id });
       else await notificationService.removeAnonLike(postId, user.id);
     }
-    return { liked: result.liked, likesCount: result.likesCount };
+    // Likes hidden by the author → only the author learns the count
+    const hidden = post.hide_likes && !(await isOwnerOf(post, user));
+    return { liked: result.liked, likesCount: hidden ? 0 : result.likesCount };
   },
 
   async report(targetType: 'post' | 'comment', targetId: string, user: AuthUser, reason: string, details?: string) {

@@ -1,4 +1,5 @@
 import { Router, type RequestHandler } from 'express';
+import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.middleware.js';
 import { anonPostLimiter, commentLimiter, postCreateLimiter, reportLimiter } from '../middleware/rateLimit.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
@@ -32,10 +33,11 @@ r.delete('/:postId', requireAuth, validate({ params: v.postIdParam }), async (re
 const editLimiter: RequestHandler = (req, res, next) => (req.body?.content !== undefined || req.body?.tagIds !== undefined || req.body?.mediaIds !== undefined ? postCreateLimiter(req, res, next) : next());
 r.patch('/:postId', requireAuth, editLimiter, validate({ params: v.postIdParam, body: v.updatePostSchema }), async (req, res) => {
   const id = req.validated!.params.postId;
-  const { content, sharePolicy, tagIds, mediaIds } = req.body as { content?: string; sharePolicy?: 'everyone' | 'friends' | 'none'; tagIds?: string[]; mediaIds?: string[] };
+  const { content, sharePolicy, tagIds, mediaIds, hideLikes } = req.body as { content?: string; sharePolicy?: 'everyone' | 'friends' | 'none'; tagIds?: string[]; mediaIds?: string[]; hideLikes?: boolean };
   const out: Record<string, unknown> = {};
   if (content !== undefined || tagIds !== undefined || mediaIds !== undefined) out.post = await postService.edit(id, req.user!, { content, tagIds, mediaIds });
   if (sharePolicy !== undefined) Object.assign(out, await postService.setSharePolicy(id, req.user!, sharePolicy));
+  if (hideLikes !== undefined) Object.assign(out, await postService.setHideLikes(id, req.user!, hideLikes));
   res.json(out);
 });
 
@@ -53,6 +55,11 @@ r.post('/:postId/save', requireAuth, validate({ params: v.postIdParam }), async 
 });
 r.delete('/:postId/save', requireAuth, validate({ params: v.postIdParam }), async (req, res) => {
   res.json(await postService.setSaved(req.validated!.params.postId, req.user!, false));
+});
+
+// Who liked it (Instagram-style list)
+r.get('/:postId/likes', validate({ params: v.postIdParam, query: z.object({ cursor: z.string().max(10).optional() }) }), async (req, res) => {
+  res.json(await postService.likers(req.validated!.params.postId, req.user, req.validated!.query.cursor));
 });
 
 r.post('/:postId/like', requireAuth, validate({ params: v.postIdParam }), async (req, res) => {

@@ -35,6 +35,10 @@ export type HydratedPost = PublicPost & PostAccess & {
   community: PostCommunity | null;
   isPinned: boolean;
   isPending: boolean;
+  /** "Liked by <name> and N others" — someone other than the viewer, friends first (null when hidden / none) */
+  likePreview: { username: string; displayName: string } | null;
+  /** True for viewers who aren't the author when the author hid the likes (count shows as 0, no names) */
+  likesHidden: boolean;
 };
 
 /** Sharing rule. A share re-shares its original, so the original's policy applies. */
@@ -148,12 +152,31 @@ export async function hydratePosts(rows: any[], viewer?: AuthUser): Promise<Hydr
   }
   const isOwner = (r: any) => !!viewer && (r.visibility === 'identity' ? r.author_id === viewer.id : owned.has(r.id));
 
+  // "Liked by …": one person per post who isn't the viewer — a friend of the viewer if any, else the latest
+  const previewable = rows.filter((r) => (r.likes_count ?? 0) > 0 && (!r.hide_likes || isOwner(r))).map((r) => r.id as string);
+  const likePreview = new Map<string, { username: string; displayName: string }>();
+  if (previewable.length) {
+    const { rows: lp } = await query<{ post_id: string; username: string; display_name: string }>(
+      `SELECT DISTINCT ON (l.post_id) l.post_id, u.username, u.display_name
+         FROM post_likes l JOIN users u ON u.id = l.user_id AND NOT u.is_banned
+        WHERE l.post_id = ANY($1::uuid[]) ${viewer ? 'AND l.user_id <> $2' : ''}
+        ORDER BY l.post_id, ${viewer ? 'EXISTS (SELECT 1 FROM friend_edges f WHERE f.user_id = $2 AND f.friend_id = l.user_id) DESC,' : ''} l.created_at DESC`,
+      viewer ? [previewable, viewer.id] : [previewable],
+    );
+    for (const x of lp) likePreview.set(x.post_id, { username: x.username, displayName: x.display_name });
+  }
+
   return rows.map((r) => {
     const original = r.shared_post_id ? originalById.get(r.shared_post_id) : undefined;
     const target = r.is_share ? original : r;
     const owner = isOwner(r);
+    const likesHidden = !!r.hide_likes && !owner;
+    const base = gate(withTags(publicPost(r, { owner, liked: r.liked ?? liked.has(r.id) })), r);
     return {
-      ...gate(withTags(publicPost(r, { owner, liked: r.liked ?? liked.has(r.id) })), r),
+      ...base,
+      likesCount: likesHidden ? 0 : base.likesCount,
+      likesHidden,
+      likePreview: likesHidden ? null : (likePreview.get(r.id) ?? null),
       savedByMe: saved.has(r.id),
       // Pending posts and posts in private / invite-only communities can't be shared
       canShare: target && !r.is_pending && (target.access ?? 'public') === 'public' && !(r.community_id && nonPublic.has(r.community_id))
