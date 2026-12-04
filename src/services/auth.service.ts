@@ -90,7 +90,9 @@ async function checkDevice(req: Request, user: { id: string; email: string; role
 async function issueEmailToken(userId: string, type: 'verify' | 'reset') {
   const token = randomToken(32);
   const ttl = type === 'verify' ? '24 hours' : '1 hour';
-  await query(`UPDATE email_tokens SET used_at = now() WHERE user_id = $1 AND type = $2 AND used_at IS NULL`, [userId, type]);
+  // Reset links replace each other (security). Verification links all stay valid for 24h: Gmail groups the emails
+  // into one thread and people often click an older one — that must still work.
+  if (type === 'reset') await query(`UPDATE email_tokens SET used_at = now() WHERE user_id = $1 AND type = 'reset' AND used_at IS NULL`, [userId]);
   await query(
     `INSERT INTO email_tokens (user_id, type, token_hash, expires_at) VALUES ($1, $2, $3, now() + $4::interval)`,
     [userId, type, sha256(token), ttl],
@@ -242,19 +244,43 @@ export const authService = {
   },
 
   async verifyEmail(token: string) {
-    const userId = await consumeEmailToken(token, 'verify');
-    await query('UPDATE users SET is_verified = true WHERE id = $1', [userId]);
-    return { verified: true };
+    // Look the link up even if it was used or expired, to give the right answer
+    const t = await one<{ user_id: string; used_at: Date | null; expires_at: Date; is_verified: boolean }>(
+      `SELECT et.user_id, et.used_at, et.expires_at, u.is_verified FROM email_tokens et JOIN users u ON u.id = et.user_id
+        WHERE et.token_hash = $1 AND et.type = 'verify'`,
+      [sha256(token)],
+    );
+    if (!t) throw badRequest('INVALID_TOKEN', "This verification link isn't valid. Tap “Resend” on the site to get a new one.");
+    if (t.is_verified) return { verified: true, already: true }; // e.g. clicked a second email after verifying
+    if (t.used_at || t.expires_at.getTime() < Date.now()) {
+      throw badRequest('TOKEN_EXPIRED', 'This verification link has expired. Tap “Resend” on the site to get a new one.');
+    }
+    await query('UPDATE users SET is_verified = true WHERE id = $1', [t.user_id]);
+    // Verified: retire every outstanding verification link for this account
+    await query(`UPDATE email_tokens SET used_at = now() WHERE user_id = $1 AND type = 'verify' AND used_at IS NULL`, [t.user_id]);
+    return { verified: true, already: false };
   },
 
   async resendVerification(userId: string) {
     const u = await one('SELECT email, is_verified FROM users WHERE id = $1', [userId]);
-    if (!u || u.is_verified) return;
+    if (!u) return { sent: false, alreadyVerified: false };
+    if (u.is_verified) return { sent: false, alreadyVerified: true };
+    // One email per minute — several resends in a row just bury the right one
+    const last = await one<{ age: number }>(
+      `SELECT extract(epoch FROM now() - max(created_at))::int AS age FROM email_tokens WHERE user_id = $1 AND type = 'verify'`,
+      [userId],
+    );
+    if (last?.age != null && last.age < 60) {
+      throw new AppError(429, 'RESEND_TOO_SOON', `We just sent it — check your inbox and Spam. You can resend in ${60 - last.age}s.`, { retryAfter: 60 - last.age });
+    }
     const token = await issueEmailToken(userId, 'verify');
     const t = mailTemplates.verify(`${env.FRONTEND_URL}/verify-email?token=${token}`);
     if (!(await sendMail(u.email, t.subject, t.text, t.html))) {
       throw new AppError(503, 'EMAIL_NOT_SENT', "We couldn't send the email right now. Try again in a few minutes.");
     }
+    // Show which address it went to (partly masked), so typos are easy to spot
+    const [name, domain] = String(u.email).split('@');
+    return { sent: true, alreadyVerified: false, to: `${name!.slice(0, 2)}${'•'.repeat(Math.max(1, name!.length - 2))}@${domain}` };
   },
 
   /** Always succeeds — never reveals whether an email is registered. */
