@@ -14,6 +14,8 @@ export interface FeedOptions {
   q?: string;
   authorId?: string; // profile timeline (identity only)
   media?: 'video'; // Reels page
+  /** Ranked main feed: also show posts from communities the viewer has joined (like Facebook groups in the News Feed). */
+  withJoinedCommunities?: boolean;
   viewer?: AuthUser;
 }
 
@@ -169,7 +171,7 @@ export async function hydratePosts(rows: any[], viewer?: AuthUser): Promise<Hydr
  * Hidden posts and snoozed people are left out of the main feeds (not of profiles or search).
  * Returns null when the viewer can't have this feed at all (Communities feed while signed out).
  */
-export function feedWhere({ mode = 'all', q, authorId, viewer, media }: FeedOptions, add: (v: unknown) => string): string[] | null {
+export function feedWhere({ mode = 'all', q, authorId, viewer, media, withJoinedCommunities }: FeedOptions, add: (v: unknown) => string): string[] | null {
   const where = ['p.is_removed = false', 'p.deleted_at IS NULL', 'NOT p.is_pending', '(u.id IS NULL OR u.is_banned = false)'];
 
   if (mode === 'communities' && !authorId) {
@@ -177,8 +179,12 @@ export function feedWhere({ mode = 'all', q, authorId, viewer, media }: FeedOpti
     if (!viewer) return null;
     where.push(`p.community_id IN (SELECT m.community_id FROM community_members m JOIN communities cm ON cm.id = m.community_id
                  WHERE m.user_id = ${add(viewer.id)} AND cm.deleted_at IS NULL AND NOT cm.is_suspended)`);
+  } else if (withJoinedCommunities && viewer && !authorId && !q) {
+    // Ranked main feed: your own network + the communities you belong to (never one you couldn't open yourself)
+    where.push(`(p.community_id IS NULL OR p.community_id IN (SELECT m.community_id FROM community_members m JOIN communities cm ON cm.id = m.community_id
+                 WHERE m.user_id = ${add(viewer.id)} AND cm.deleted_at IS NULL AND NOT cm.is_suspended))`);
   } else {
-    // Main feed, search and profiles never include community posts — those live in their community
+    // Newest-first main feed, search and profiles never include community posts — those live in their community
     where.push('p.community_id IS NULL');
   }
 
