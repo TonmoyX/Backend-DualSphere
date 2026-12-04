@@ -49,6 +49,10 @@ const schema = z.object({
 
   // WebRTC calls: STUN is built in; add TURN for users behind strict NATs (comma-separated urls)
   TURN_URLS: z.string().optional(),
+  // Cloudflare Realtime TURN (recommended): dashboard → Realtime → TURN → create key. The server turns these into
+  // short-lived credentials for the browser; the key itself never leaves the server.
+  CLOUDFLARE_TURN_KEY_ID: z.string().optional(),
+  CLOUDFLARE_TURN_API_TOKEN: z.string().optional(),
   TURN_USERNAME: z.string().optional(),
   TURN_CREDENTIAL: z.string().optional(),
 
@@ -108,7 +112,13 @@ if (!parsed.success) {
 
 export const env = parsed.data;
 export const isProd = env.NODE_ENV === 'production';
-export const corsOrigins = env.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean);
+/**
+ * Browser origins allowed to call the API (and open sockets). Forgiving on purpose: stray spaces, quotes and trailing
+ * slashes are cleaned up, and FRONTEND_URL / ADMIN_URL are always allowed — a typo in CORS_ORIGINS on the host
+ * shouldn't take the whole site down.
+ */
+const normalizeOrigin = (o: string) => o.trim().replace(/^['"]|['"]$/g, '').replace(/\/+$/, '').toLowerCase();
+export const corsOrigins = [...new Set([...env.CORS_ORIGINS.split(','), env.FRONTEND_URL, env.ADMIN_URL].map(normalizeOrigin).filter(Boolean))];
 export const r2Enabled = Boolean(
   env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY && env.R2_BUCKET && env.R2_PUBLIC_URL,
 );
