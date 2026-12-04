@@ -148,16 +148,24 @@ export function initRealtime(server: HttpServer) {
 
     if (u) registerCallHandlers(socket, u.id);
     if (u) registerGroupCallHandlers(socket, u.id);
+    if (u) rebindGroupCalls(u.id, socket.id); // reconnected mid-call: keep the seat, on the new connection
 
     broadcastStaffPresence();
     socket.on('disconnect', async () => {
       broadcastStaffPresence();
       if (!u) return;
-      leaveGroupCallsOnSocket(u.id, socket.id); // the tab that was in a group call closed
+      // A dropped connection (flaky network, the host recycling sockets) must not end a call whose audio/video is still
+      // flowing peer-to-peer. Give the person a short grace period to reconnect before hanging up for them.
+      const leftSocket = socket.id;
+      setTimeout(() => {
+        if (connections.has(u.id) && !socketStillInGroupCall(u.id, leftSocket)) return; // came back
+        leaveGroupCallsOnSocket(u.id, leftSocket);
+      }, CALL_RECONNECT_GRACE_MS).unref();
       const n = (connections.get(u.id) ?? 1) - 1;
       if (n > 0) return void connections.set(u.id, n);
       connections.delete(u.id);
-      endCallsFor(u.id, 'ended'); // last tab closed → hang up
+      // last tab gone → hang up, unless they reconnect within the grace period
+      setTimeout(() => { if (!connections.has(u.id)) endCallsFor(u.id, 'ended'); }, CALL_RECONNECT_GRACE_MS).unref();
       await query('UPDATE users SET last_active_at = now() WHERE id = $1', [u.id]).catch(() => {});
       void broadcastPresence(u.id, false);
     });
@@ -528,4 +536,23 @@ function registerGroupCallHandlers(socket: Socket, userId: string) {
     if (!data || JSON.stringify(data).length > 64_000) return;
     emit.user(to, 'gcall:signal', { callId: g.id, from: userId, data });
   });
+}
+
+
+// ── reconnect grace for calls ──
+const CALL_RECONNECT_GRACE_MS = 20_000;
+
+/** True when the user's seat in a group call is still tied to this (now closed) socket. */
+function socketStillInGroupCall(userId: string, socketId: string) {
+  for (const g of groupCalls.values()) if (g.participants.get(userId) === socketId) return true;
+  return false;
+}
+
+/** A participant who reconnected keeps their place; the seat now points at the new socket. */
+function rebindGroupCalls(userId: string, socketId: string) {
+  for (const g of groupCalls.values()) {
+    const seat = g.participants.get(userId);
+    // Only take over a seat whose connection is gone (a reconnect) — not one held by another open tab
+    if (seat && seat !== socketId && !io?.sockets.sockets.has(seat)) g.participants.set(userId, socketId);
+  }
 }
