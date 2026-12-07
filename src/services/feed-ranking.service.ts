@@ -93,6 +93,38 @@ export function scorePost(c: Candidate, s: Signals, now = Date.now()) {
   return score;
 }
 
+/**
+ * Reels score — modelled on Facebook/Instagram Reels, which is a DISCOVERY surface: what's engaging and new to you
+ * matters more than who posted it. Compared with the main feed: relationship counts for much less, engagement and
+ * engagement-per-view count for more, freshness decays over days (not hours), reels you haven't watched get a
+ * boost, ones you've watched sink hard, and there's more shuffle per visit so the order never feels fixed.
+ */
+export function scoreReel(c: Candidate, s: Signals, now = Date.now()) {
+  const ageH = Math.max(0, (now - new Date(c.created_at).getTime()) / 3_600_000);
+  let rel = 1;
+  if (!c.own) {
+    if (c.friend) rel += 0.6;
+    if (c.following) rel += 0.5;
+    if (s.affinity > 0) rel += Math.min(1.2, Math.log1p(s.affinity) * 0.4);
+    rel += Math.min(1, 0.5 * Math.log1p(s.friendEngagers));
+  }
+  if (s.affinity < 0) rel *= Math.max(0.1, 1 + s.affinity * 0.1);
+
+  const engagement = 1 + Math.log1p(c.likes_count + 3 * c.comments_count + 5 * c.shares_count) + 0.8 * Math.log1p(c.likes_24h);
+  const quality = c.views_count >= 5
+    ? 1 + Math.min(1.2, ((c.likes_count + 2 * c.comments_count + 3 * c.shares_count) / c.views_count) * 2)
+    : 1.15; // new reel with few views: give it a fair chance to be discovered
+  const decay = 1 / Math.pow(ageH / 24 + 1, 0.8);
+  let score = rel * engagement * quality * s.taste.video * decay;
+
+  if (!c.views) score *= c.own ? 1 : 1.6; // never watched → show it
+  else {
+    const seenAgoH = c.last_seen_at ? (now - new Date(c.last_seen_at).getTime()) / 3_600_000 : 99;
+    score *= (seenAgoH < 2 ? 0.02 : 0.15) / (1 + Math.log(c.views));
+  }
+  return score;
+}
+
 /** Re-order so one person never fills the top: no two in a row, max two per person in the first 30. */
 export function diversify<T extends { id: string; author_id: string | null }>(sorted: T[]) {
   const pool = [...sorted];
@@ -228,14 +260,15 @@ async function buildSession(opts: FeedOptions) {
     : [new Map<string, number>(), new Map<string, number>(), { video: 1, photo: 1, text: 1 }];
 
   const now = Date.now();
-  const scored = rows.map((r) => ({
-    ...r,
-    score: scorePost(r, {
-      affinity: r.author_id ? (affinity.get(r.author_id) ?? 0) : 0,
-      friendEngagers: friendEngagers.get(r.id) ?? 0,
-      taste,
-    }, now) * (0.9 + Math.random() * 0.2),
-  }));
+  const reels = opts.media === 'video';
+  const scored = rows.map((r) => {
+    const sig = { affinity: r.author_id ? (affinity.get(r.author_id) ?? 0) : 0, friendEngagers: friendEngagers.get(r.id) ?? 0, taste };
+    return {
+      ...r,
+      // Reels shuffle more per visit (±30%) than the main feed (±10%)
+      score: reels ? scoreReel(r, sig, now) * (0.7 + Math.random() * 0.6) : scorePost(r, sig, now) * (0.9 + Math.random() * 0.2),
+    };
+  });
   scored.sort((a, b) => b.score - a.score);
   const ordered = diversify(scored);
   const oldest = rows.at(-1);

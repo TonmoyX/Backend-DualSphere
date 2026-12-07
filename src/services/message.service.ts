@@ -165,7 +165,42 @@ async function emitMessage(members: string[], event: 'dm:message' | 'dm:edit', i
     emit.users(members.filter((u) => u !== row.sender_id), event, payload());
     if (members.includes(row.sender_id)) emit.user(row.sender_id, event, payload(row.sender_id));
   } else emit.users(members, event, payload());
+  // Members whose app is connected got it just now → "delivered" (two ticks) for the sender
+  if (event === 'dm:message') {
+    const online = members.filter((u) => u !== row.sender_id && isOnline(u));
+    if (online.length) void markDelivered(row.conversation_id, online, members);
+  }
   return serializeMessage(row, row.sender_id ?? undefined);
+}
+
+/** Record delivery for these members and tell the chat (the sender's ticks turn double). */
+async function markDelivered(conversationId: string, userIds: string[], members?: string[]) {
+  try {
+    const { rows } = await query<{ user_id: string; last_delivered_at: Date }>(
+      `UPDATE conversation_participants SET last_delivered_at = now()
+        WHERE conversation_id = $1 AND user_id = ANY($2::uuid[]) RETURNING user_id, last_delivered_at`,
+      [conversationId, userIds],
+    );
+    const to = members ?? (await participantIds(conversationId));
+    for (const r of rows) emit.users(to, 'dm:delivered', { conversationId, userId: r.user_id, at: r.last_delivered_at });
+  } catch {
+    // receipts are best-effort
+  }
+}
+
+/** A member's app connected: everything waiting for them in their chats is now delivered. */
+export async function markAllDelivered(userId: string) {
+  const { rows } = await query<{ conversation_id: string; last_delivered_at: Date }>(
+    `UPDATE conversation_participants p SET last_delivered_at = now()
+      WHERE p.user_id = $1
+        AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = p.conversation_id
+                     AND m.created_at > coalesce(p.last_delivered_at, '-infinity') AND m.sender_id IS DISTINCT FROM $1)
+      RETURNING p.conversation_id, p.last_delivered_at`,
+    [userId],
+  );
+  for (const r of rows) {
+    emit.users(await participantIds(r.conversation_id), 'dm:delivered', { conversationId: r.conversation_id, userId, at: r.last_delivered_at });
+  }
 }
 
 async function messageById(id: string) {
@@ -178,7 +213,7 @@ async function summarize(rows: any[], viewerId: string) {
   if (rows.length === 0) return [];
   const viewer = await one<{ show_activity: boolean }>('SELECT show_activity FROM users WHERE id = $1', [viewerId]);
   const { rows: people } = await query(
-    `SELECT p.conversation_id, p.user_id, p.role, p.status, p.last_read_at,
+    `SELECT p.conversation_id, p.user_id, p.role, p.status, p.last_read_at, p.last_delivered_at,
             u.username, u.display_name, u.avatar_url, u.is_verified, u.show_activity, u.last_active_at, u.is_banned
        FROM conversation_participants p JOIN users u ON u.id = p.user_id
       WHERE p.conversation_id = ANY($1::uuid[])`,
@@ -229,6 +264,7 @@ async function summarize(rows: any[], viewerId: string) {
           lastActiveAt: visible ? p.last_active_at : null,
           // Read receipts only once they've accepted the chat
           lastReadAt: p.status === 'accepted' ? p.last_read_at : null,
+          lastDeliveredAt: p.last_delivered_at ?? null,
           deactivated: !!p.is_banned,
         };
       }),

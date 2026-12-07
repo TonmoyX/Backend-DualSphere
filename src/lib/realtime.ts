@@ -111,6 +111,8 @@ export function initRealtime(server: HttpServer) {
       connections.set(u.id, n);
       if (n === 1) void broadcastPresence(u.id, true);
       void joinOwnAnonRooms(socket, u.id);
+      // Their app is connected again → messages waiting for them are delivered (senders' ticks turn double)
+      void import('../services/message.service.js').then((m) => m.markAllDelivered(u.id)).catch(() => {});
     }
 
     // Live comments for a post. Community posts are checked first, so private-community comments never reach outsiders.
