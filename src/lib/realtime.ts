@@ -358,6 +358,12 @@ function registerCallHandlers(socket: Socket, userId: string) {
     }
   });
 
+  // The app came back on screen (or was opened from the ringing notification) on a socket that never dropped:
+  // re-send any call still ringing for this person so the in-app banner shows again.
+  socket.on('call:resync', () => {
+    for (const c of calls.values()) if (c.calleeId === userId && !c.acceptedAt && c.incoming) socket.emit('call:incoming', c.incoming);
+  });
+
   socket.on('call:accept', (p: unknown) => {
     const c = calls.get(String((p as { callId?: string })?.callId));
     if (!isParty(c, userId) || c.calleeId !== userId || c.acceptedAt) return;
