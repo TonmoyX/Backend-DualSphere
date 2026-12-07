@@ -10,6 +10,7 @@ import { auditService } from '../services/audit.service.js';
 import { clearAuthCookies } from '../services/auth.service.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { suspensionService } from '../services/suspension.service.js';
+import { isPushToken, removeToken, saveToken } from '../lib/push.js';
 
 // ── /account — works for suspended accounts too (their session is limited to these + logout) ──
 export const accountRoutes = Router();
@@ -55,4 +56,18 @@ accountRoutes.delete('/', selfOrSuspended, authLimiter, validate({ body: z.objec
   emit.revoke(userId, { reason: 'deleted' });
   clearAuthCookies(res);
   res.json({ deleted: true });
+});
+
+// Mobile push token (Expo) — lets the server ring incoming calls while the app is in the background or closed
+const pushTokenBody = z.object({ token: z.string().max(200).refine(isPushToken, 'Invalid push token'), platform: z.enum(['android', 'ios']).optional() }).strict();
+accountRoutes.post('/push-tokens', validate({ body: pushTokenBody }), async (req, res) => {
+  if (!req.user) throw unauthorized();
+  const { token, platform } = req.body as z.infer<typeof pushTokenBody>;
+  await saveToken(req.user.id, token, platform ?? 'android');
+  res.status(204).end();
+});
+accountRoutes.delete('/push-tokens', validate({ body: pushTokenBody }), async (req, res) => {
+  if (!req.user) throw unauthorized();
+  await removeToken(req.user.id, (req.body as z.infer<typeof pushTokenBody>).token);
+  res.status(204).end();
 });

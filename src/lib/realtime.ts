@@ -6,6 +6,7 @@ import { verifyAccessToken } from './jwt.js';
 import { ROLE_RANK, type Role } from '../types/index.js';
 import { logger } from './logger.js';
 import { randomUUID } from 'crypto';
+import { hasTokens, pushToUser } from './push.js';
 
 let io: Server | null = null;
 
@@ -147,6 +148,10 @@ export function initRealtime(server: HttpServer) {
     });
 
     if (u) registerCallHandlers(socket, u.id);
+    // Still ringing for this person (they opened the app from the call notification) → show it on this connection
+    if (u) {
+      for (const c of calls.values()) if (c.calleeId === u.id && !c.acceptedAt && c.incoming) socket.emit('call:incoming', c.incoming);
+    }
     if (u) registerGroupCallHandlers(socket, u.id);
     if (u) rebindGroupCalls(u.id, socket.id); // reconnected mid-call: keep the seat, on the new connection
 
@@ -265,6 +270,8 @@ interface Call {
   kind: 'audio' | 'video';
   acceptedAt?: number;
   timer?: NodeJS.Timeout;
+  /** The call:incoming payload — re-sent when the callee's app connects (opened from the ringing push). */
+  incoming?: Record<string, unknown>;
 }
 const calls = new Map<string, Call>();
 const RING_TIMEOUT_MS = 45_000;
@@ -281,6 +288,15 @@ async function finishCall(c: Call, status: 'ended' | 'missed' | 'declined' | 'bu
   const duration = c.acceptedAt ? Math.round((Date.now() - c.acceptedAt) / 1000) : 0;
   const final = status === 'ended' && !c.acceptedAt ? 'missed' : status;
   emit.users([c.callerId, c.calleeId], 'call:ended', { callId: c.id, reason: final, duration });
+  if (final === 'missed' && c.incoming) {
+    const from = (c.incoming.from as { displayName?: string } | undefined)?.displayName ?? 'Someone';
+    void pushToUser(c.calleeId, {
+      title: 'Missed call',
+      body: `${from} tried to ${c.kind === 'video' ? 'video ' : ''}call you`,
+      data: { type: 'missed_call', callId: c.id, conversationId: c.conversationId },
+      channelId: 'default',
+    });
+  }
   try {
     const { messageService } = await import('../services/message.service.js');
     await messageService.recordCall(c.conversationId, c.callerId, { kind: c.kind, status: final, duration });
@@ -310,17 +326,32 @@ function registerCallHandlers(socket: Socket, userId: string) {
         reply({ callId: call.id });
         return void finishCall(call, 'busy');
       }
-      if (!isOnline(peer)) {
-        // Nobody to ring — log a missed call straight away
+      const pushable = await hasTokens(peer).catch(() => false);
+      if (!isOnline(peer) && !pushable) {
+        // Nobody to ring (no open app, no phone to push to) — log a missed call straight away
         reply({ callId: call.id });
         return void finishCall(call, 'missed');
       }
       const me = await one<{ username: string; display_name: string; avatar_url: string | null }>('SELECT username, display_name, avatar_url FROM users WHERE id = $1', [userId]);
       call.timer = setTimeout(() => void finishCall(call, 'missed'), RING_TIMEOUT_MS);
-      emit.user(peer, 'call:incoming', {
+      call.incoming = {
         callId: call.id, conversationId, kind: callKind,
         from: { id: userId, username: me?.username, displayName: me?.display_name, avatarUrl: me?.avatar_url },
-      });
+      };
+      emit.user(peer, 'call:incoming', call.incoming);
+      // Ring the phone too: the app may be in the background, closed, or the screen off. While it's open the app
+      // hides this banner and rings in-app from the socket event above.
+      if (pushable) {
+        void pushToUser(peer, {
+          title: me?.display_name ?? 'DualSphere',
+          body: callKind === 'video' ? 'Incoming video call' : 'Incoming voice call',
+          data: { type: 'call', callId: call.id, conversationId, kind: callKind },
+          channelId: 'calls_v1',
+          categoryId: 'incoming_call',
+          ttl: Math.round(RING_TIMEOUT_MS / 1000),
+          priority: 'high',
+        });
+      }
       reply({ callId: call.id });
     } catch (err) {
       reply({ error: err instanceof Error ? err.message : 'Call failed' });
