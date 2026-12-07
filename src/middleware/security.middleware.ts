@@ -40,11 +40,20 @@ setInterval(() => {
   for (const [k, v] of blocked) if (v < now) blocked.delete(k);
 }, 10 * 60 * 1000).unref();
 
-/** Maintenance mode: non-staff can read but not write (auth + admin routes stay open). */
-export function maintenanceGuard(req: Request, _res: Response, next: NextFunction) {
+/**
+ * Maintenance mode: the whole API is closed to non-staff — reads included, so no feed, profiles or messages leak
+ * through stale web tabs or the mobile app. Only what's needed to sign in, read the site settings (clients use them
+ * to show the maintenance screen) and run the admin/moderation panels stays open.
+ */
+const MAINTENANCE_OPEN = [
+  '/api/v1/auth', '/api/v1/settings', '/api/v1/admin', '/api/v1/moderation', '/health',
+  '/api/v1/account/suspension', // a suspended user can still see why and appeal
+];
+export function maintenanceGuard(req: Request, res: Response, next: NextFunction) {
   const f = getSettings().features;
-  if (!f.maintenanceMode || ['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
-  if (req.path.startsWith('/api/v1/auth') || req.path.startsWith('/api/v1/admin') || req.path.startsWith('/api/v1/moderation')) return next();
+  if (!f.maintenanceMode || req.method === 'OPTIONS') return next();
+  if (MAINTENANCE_OPEN.some((p) => req.path === p || req.path.startsWith(`${p}/`))) return next();
   if (isStaff(req.user?.role)) return next();
+  res.set('Retry-After', '120');
   throw new AppError(503, 'MAINTENANCE', f.maintenanceMessage);
 }
