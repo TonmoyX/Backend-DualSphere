@@ -52,7 +52,7 @@ export function createApp() {
       origin: (origin, cb) => cb(null, !origin || corsOrigins.includes(origin)),
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Client'], // X-Client: mobile app (token auth)
       exposedHeaders: ['X-Auth-Expired'],
       maxAge: 600,
     }),

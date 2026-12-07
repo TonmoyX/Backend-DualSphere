@@ -8,6 +8,19 @@ import * as v from '../validators/index.js';
 
 const r = Router();
 
+// Mobile app (X-Client: mobile) can't use HttpOnly cookies the way a browser does: the tokens issued in this request
+// are added to the JSON body as { tokens: { accessToken, refreshToken } }. Browsers never get them in the body.
+r.use((req, res, next) => {
+  if (req.get('x-client') !== 'mobile') return next();
+  const json = res.json.bind(res);
+  res.json = ((body: unknown) => {
+    const tokens = res.locals.tokens;
+    if (!tokens) return json(body);
+    return json(body && typeof body === 'object' ? { ...(body as object), tokens } : { ok: true, tokens });
+  }) as typeof res.json;
+  next();
+});
+
 r.post('/signup', authLimiter, validate({ body: v.signupSchema }), async (req, res) => {
   res.status(201).json({ user: await authService.signup(req, res, req.body) });
 });

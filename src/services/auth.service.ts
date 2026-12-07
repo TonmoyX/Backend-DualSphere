@@ -37,11 +37,18 @@ function cookieBase(): CookieOptions {
   };
 }
 
+/** Mobile app (X-Client: mobile): the tokens issued in this request are also returned in the JSON body. */
+const keepForMobile = (res: Response, key: 'accessToken' | 'refreshToken', token: string) => {
+  res.locals.tokens = { ...(res.locals.tokens ?? {}), [key]: token };
+};
+
 function setAccessCookie(res: Response, token: string) {
+  keepForMobile(res, 'accessToken', token);
   res.cookie('ds_access', token, { ...cookieBase(), path: '/', maxAge: env.ACCESS_TOKEN_TTL_MIN * 60_000 });
 }
 
 function setRefreshCookie(res: Response, token: string) {
+  keepForMobile(res, 'refreshToken', token);
   res.cookie('ds_refresh', token, { ...cookieBase(), path: REFRESH_PATH, maxAge: env.REFRESH_TOKEN_TTL_DAYS * 86_400_000 });
 }
 
@@ -197,7 +204,8 @@ export const authService = {
 
   /** Rotating refresh tokens with a short grace window for concurrent tabs. */
   async refresh(req: Request, res: Response) {
-    const token = req.cookies?.ds_refresh as string | undefined;
+    // Browser: HttpOnly cookie · mobile app: refresh token in the body
+    const token = (req.cookies?.ds_refresh as string | undefined) ?? (typeof req.body?.refreshToken === 'string' ? req.body.refreshToken : undefined);
     if (!token) throw unauthorized('NO_REFRESH', 'Not signed in');
     const hash = sha256(token);
 
@@ -237,8 +245,8 @@ export const authService = {
 
   async logout(req: Request, res: Response) {
     if (req.user) await query('UPDATE sessions SET revoked_at = now() WHERE id = $1', [req.user.sessionId]);
-    else if (req.cookies?.ds_refresh) {
-      await query('UPDATE sessions SET revoked_at = now() WHERE refresh_token_hash = $1', [sha256(req.cookies.ds_refresh)]);
+    else if (req.cookies?.ds_refresh || typeof req.body?.refreshToken === 'string') {
+      await query('UPDATE sessions SET revoked_at = now() WHERE refresh_token_hash = $1', [sha256(req.cookies?.ds_refresh ?? req.body.refreshToken)]);
     }
     clearAuthCookies(res);
   },

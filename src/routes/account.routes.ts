@@ -1,8 +1,13 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { unauthorized } from '../lib/errors.js';
+import bcrypt from 'bcryptjs';
+import { one, tx } from '../config/db.js';
+import { badRequest, forbidden, unauthorized } from '../lib/errors.js';
+import { emit } from '../lib/realtime.js';
 import { requireSuspended } from '../middleware/auth.middleware.js';
-import { reportLimiter } from '../middleware/rateLimit.middleware.js';
+import { authLimiter, reportLimiter } from '../middleware/rateLimit.middleware.js';
+import { auditService } from '../services/audit.service.js';
+import { clearAuthCookies } from '../services/auth.service.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { suspensionService } from '../services/suspension.service.js';
 
@@ -33,4 +38,21 @@ accountRoutes.get('/export', selfOrSuspended, reportLimiter, async (req, res) =>
   res.set('Cache-Control', 'private, no-store');
   res.set('Content-Disposition', `attachment; filename="dualsphere-${data.account.username}-${data.exportedAt.slice(0, 10)}.json"`);
   res.json(data);
+});
+
+// "Delete account" — permanent. Needs the password (re-auth). Removes the profile, posts, comments, messages and
+// sessions (database cascades, same as an admin delete). Required by the app stores for apps with sign-up.
+accountRoutes.delete('/', selfOrSuspended, authLimiter, validate({ body: z.object({ password: z.string().min(1).max(200) }).strict() }), async (req, res) => {
+  const userId = req.user?.id ?? req.suspended!.id;
+  const u = await one<{ username: string; role: string; password_hash: string }>('SELECT username, role, password_hash FROM users WHERE id = $1', [userId]);
+  if (!u) throw unauthorized();
+  if (!(await bcrypt.compare(req.body.password, u.password_hash))) throw badRequest('WRONG_PASSWORD', 'Password is incorrect');
+  if (u.role === 'admin') throw forbidden('ADMIN_ACCOUNT', 'Admin accounts can’t be deleted here — hand over admin first');
+  await tx(async (c) => {
+    await auditService.log({ actorId: null, action: 'ACCOUNT_SELF_DELETE', targetId: userId, targetType: 'user', metadata: { username: u.username } }, c);
+    await c.query('DELETE FROM users WHERE id = $1', [userId]);
+  });
+  emit.revoke(userId, { reason: 'deleted' });
+  clearAuthCookies(res);
+  res.json({ deleted: true });
 });

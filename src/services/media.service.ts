@@ -98,6 +98,9 @@ function uploadBase(requestBase?: string) {
   const configured = env.PUBLIC_API_URL.replace(/\/$/, '');
   const isLocal = (u: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(u);
   // Public hosts are always served over HTTPS (an http:// upload from an https page would be blocked)
+  // Private LAN addresses (phone/app dev against a Mac on Wi-Fi) have no TLS → keep http
+  const isLan = (u: string) => /^https?:\/\/(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/i.test(u);
+  if (requestBase && isLocal(configured) && isLan(requestBase)) return requestBase;
   if (requestBase && isLocal(configured) && !isLocal(requestBase)) return requestBase.replace(/^http:\/\//i, 'https://');
   return configured;
 }
