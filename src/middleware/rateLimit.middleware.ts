@@ -5,8 +5,12 @@ import { redis } from '../config/redis.js';
 import { getSettings } from '../services/settings.service.js';
 import { isProd } from '../config/env.js';
 
-/** Dev convenience: localhost isn't throttled by the global limiter (production is unaffected). */
-const devLoopback = (req: Request) => !isProd && /^(::1|127\.|::ffff:127\.)/.test(req.ip ?? '');
+/**
+ * Dev convenience: this machine and the local network (phones / Expo on Wi-Fi) aren't throttled by the global limiter.
+ * Production is unaffected.
+ */
+const devLoopback = (req: Request) =>
+  !isProd && /^(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|^::1$/.test(req.ip ?? '');
 
 const HOUR = 60 * 60 * 1000;
 const ip = (req: Request) => ipKeyGenerator(req.ip ?? '0.0.0.0');
