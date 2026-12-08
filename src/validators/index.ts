@@ -113,6 +113,8 @@ export const updateMeSchema = z.object({
   avatarMediaId: uuid.nullable().optional(), // null removes avatar
   coverMediaId: uuid.nullable().optional(),
   showActivity: z.boolean().optional(),
+  readReceipts: z.boolean().optional(),
+  messagePrivacy: z.enum(['everyone', 'friends']).optional(),
   profileLocked: z.boolean().optional(),
   friendsVisibility: z.enum(['public', 'friends', 'only_me']).optional(),
   shareAvatarToFeed: z.boolean().optional(),

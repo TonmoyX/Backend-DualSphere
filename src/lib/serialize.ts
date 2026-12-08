@@ -121,6 +121,8 @@ export function selfUser(row: any, anonAccountAgeHours: number) {
     birthdayDisplay: (row.birthday_display ?? 'hidden') as 'hidden' | 'day_month' | 'full',
     gender: row.gender ?? null,
     showActivity: row.show_activity !== false,
+    readReceipts: row.read_receipts !== false,
+    messagePrivacy: (row.message_privacy ?? 'everyone') as 'everyone' | 'friends',
     followingVisibility: (row.following_visibility ?? 'public') as 'public' | 'friends' | 'only_me',
     friendsVisibility: (row.friends_visibility ?? 'public') as 'public' | 'friends' | 'only_me',
     anonAvailableAt: anonAvailableAt.toISOString(),

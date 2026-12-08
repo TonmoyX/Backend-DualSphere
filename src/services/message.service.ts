@@ -211,10 +211,10 @@ async function messageById(id: string) {
 /** Shapes a set of conversation rows into summaries for `viewerId`. */
 async function summarize(rows: any[], viewerId: string) {
   if (rows.length === 0) return [];
-  const viewer = await one<{ show_activity: boolean }>('SELECT show_activity FROM users WHERE id = $1', [viewerId]);
+  const viewer = await one<{ show_activity: boolean; read_receipts: boolean }>('SELECT show_activity, read_receipts FROM users WHERE id = $1', [viewerId]);
   const { rows: people } = await query(
     `SELECT p.conversation_id, p.user_id, p.role, p.status, p.last_read_at, p.last_delivered_at,
-            u.username, u.display_name, u.avatar_url, u.is_verified, u.show_activity, u.last_active_at, u.is_banned
+            u.username, u.display_name, u.avatar_url, u.is_verified, u.show_activity, u.read_receipts, u.last_active_at, u.is_banned
        FROM conversation_participants p JOIN users u ON u.id = p.user_id
       WHERE p.conversation_id = ANY($1::uuid[])`,
     [rows.map((r) => r.id)],
@@ -263,7 +263,8 @@ async function summarize(rows: any[], viewerId: string) {
           online: visible ? isOnline(p.user_id) : null,
           lastActiveAt: visible ? p.last_active_at : null,
           // Read receipts only once they've accepted the chat
-          lastReadAt: p.status === 'accepted' ? p.last_read_at : null,
+          // Read receipts: hidden if either side turned them off (you can't see theirs if you hide yours)
+          lastReadAt: p.status === 'accepted' && p.read_receipts !== false && viewer?.read_receipts !== false ? p.last_read_at : null,
           lastDeliveredAt: p.last_delivered_at ?? null,
           deactivated: !!p.is_banned,
         };
@@ -377,9 +378,14 @@ export const messageService = {
           await c.query('UPDATE conversation_participants SET hidden = false WHERE conversation_id = $1 AND user_id = $2', [existing.rows[0].id, user.id]);
           return existing.rows[0].id as string;
         }
+        // Friends land in the inbox; everyone else goes to Message requests — unless they only accept chats from friends
+        const friends = await areFriends(user.id, other, c);
+        if (!friends) {
+          const pref = await c.query<{ message_privacy: string }>('SELECT message_privacy FROM users WHERE id = $1', [other]);
+          if (pref.rows[0]?.message_privacy === 'friends') throw forbidden('FRIENDS_ONLY', 'This person only accepts messages from friends');
+        }
         const { rows } = await c.query('INSERT INTO conversations (is_group, dm_key, created_by) VALUES (false, $1, $2) RETURNING id', [dmKey, user.id]);
-        // Friends land in the inbox; everyone else goes to Message requests
-        const theirStatus = (await areFriends(user.id, other, c)) ? 'accepted' : 'pending';
+        const theirStatus = friends ? 'accepted' : 'pending';
         await c.query(
           `INSERT INTO conversation_participants (conversation_id, user_id, status) VALUES ($1, $2, 'accepted'), ($1, $3, $4)`,
           [rows[0].id, user.id, other, theirStatus],
@@ -494,9 +500,15 @@ export const messageService = {
       [conversationId, userId],
     );
     // Requests stay "unseen" for the sender until accepted
+    // Read receipts off (mine, or the other person's) → no "seen" goes out
     if (conv.status === 'accepted') {
-      const others = (await participantIds(conversationId)).filter((id) => id !== userId);
-      emit.users(others, 'dm:read', { conversationId, userId, lastReadAt: rows[0]!.last_read_at });
+      const { rows: people } = await query<{ id: string; read_receipts: boolean }>(
+        `SELECT u.id, u.read_receipts FROM conversation_participants p JOIN users u ON u.id = p.user_id WHERE p.conversation_id = $1`,
+        [conversationId],
+      );
+      const meOn = people.find((x) => x.id === userId)?.read_receipts !== false;
+      const others = people.filter((x) => x.id !== userId && x.read_receipts !== false).map((x) => x.id);
+      if (meOn && others.length) emit.users(others, 'dm:read', { conversationId, userId, lastReadAt: rows[0]!.last_read_at });
     }
     emit.user(userId, 'dm:unread', {});
   },
