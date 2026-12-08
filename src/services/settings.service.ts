@@ -49,6 +49,14 @@ export const settingsSchema = z.object({
     similarityThreshold: z.number().min(0.5).max(1),
     requireMfaForIdentityLookup: z.boolean(),
   }),
+  /** Android app (APK, not on the Play Store): the app compares its own build number with these and offers the update. */
+  app: z.object({
+    latestVersionCode: z.number().int().min(0).max(1_000_000), // 0 = no update published
+    latestVersionName: z.string().max(20),
+    minVersionCode: z.number().int().min(0).max(1_000_000), // below this the app must update (0 = never forced)
+    apkUrl: z.string().url().refine((u) => u.startsWith('https://'), 'Use an https:// link').nullable(),
+    releaseNotes: z.string().max(1000),
+  }),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;
@@ -95,6 +103,7 @@ export const DEFAULT_SETTINGS: Settings = {
     similarityThreshold: 0.92,
     requireMfaForIdentityLookup: true,
   },
+  app: { latestVersionCode: 0, latestVersionName: '', minVersionCode: 0, apkUrl: null, releaseNotes: '' },
 };
 
 let cache: Settings = structuredClone(DEFAULT_SETTINGS);
@@ -125,6 +134,7 @@ export function publicSettings() {
       maxVideoMb: s.limits.maxVideoMb,
       anonAccountAgeHours: s.limits.anonAccountAgeHours,
     },
+    app: s.app,
   };
 }
 
