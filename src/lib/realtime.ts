@@ -348,7 +348,7 @@ function registerCallHandlers(socket: Socket, userId: string) {
           title: me?.display_name ?? 'DualSphere',
           body: callKind === 'video' ? 'Incoming video call' : 'Incoming voice call',
           data: { type: 'call', callId: call.id, conversationId, kind: callKind },
-          channelId: 'calls_v1',
+          channelId: 'call_s1v0', // app's default call channel: ringtone, no vibration
           categoryId: 'incoming_call',
           ttl: Math.round(RING_TIMEOUT_MS / 1000),
           priority: 'high',
