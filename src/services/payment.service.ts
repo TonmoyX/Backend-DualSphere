@@ -54,7 +54,7 @@ export const paymentService = {
   },
 
   async create(user: AuthUser, input: CreatePaymentInput) {
-    if (!user.isVerified) throw forbidden('EMAIL_NOT_VERIFIED', 'Verify your email before paying');
+    if (!user.emailVerified) throw forbidden('EMAIL_NOT_VERIFIED', 'Verify your email before paying');
     // One currency for the whole platform
     if (input.currency && input.currency !== env.DEFAULT_CURRENCY) throw badRequest('BAD_CURRENCY', `Payments are in ${env.DEFAULT_CURRENCY}`);
     if (input.provider === 'sslcommerz' && !/^\+?[0-9]{8,15}$/.test((input.phone ?? '').replace(/[\s-]/g, ''))) {

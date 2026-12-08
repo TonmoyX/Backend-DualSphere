@@ -75,7 +75,7 @@ async function broadcastNew(postId: string) {
 
 function assertCanPost(user: AuthUser, mode: Visibility) {
   const s = getSettings();
-  if (s.features.requireEmailVerification && !user.isVerified) {
+  if (s.features.requireEmailVerification && !user.emailVerified) {
     throw forbidden('EMAIL_NOT_VERIFIED', 'Verify your email before posting');
   }
   if (mode === 'anonymous') {
@@ -287,7 +287,7 @@ export const postService = {
     if (!(await isOwnerOf(row, user))) throw forbidden('NOT_OWNER', 'You can only edit your own posts');
     if (row.is_removed) throw forbidden('POST_REMOVED', 'Posts removed by moderators can\'t be edited');
     const s = getSettings();
-    if (s.features.requireEmailVerification && !user.isVerified) throw forbidden('EMAIL_NOT_VERIFIED', 'Verify your email before posting');
+    if (s.features.requireEmailVerification && !user.emailVerified) throw forbidden('EMAIL_NOT_VERIFIED', 'Verify your email before posting');
     if (row.visibility === 'anonymous' && !s.features.anonymousPostingEnabled) throw forbidden('ANON_DISABLED', 'Anonymous posting is currently disabled');
 
     const content = raw === undefined ? (row.content as string) : cleanText(raw);

@@ -24,7 +24,7 @@ const tierOut = (t: any) => ({
 export const creatorService = {
   /** Identity accounts with a verified email can become creators. */
   async become(user: AuthUser, input: { tagline?: string }) {
-    if (!user.isVerified) throw forbidden('EMAIL_NOT_VERIFIED', 'Verify your email before turning on creator tools');
+    if (!user.emailVerified) throw forbidden('EMAIL_NOT_VERIFIED', 'Verify your email before turning on creator tools');
     const ageDays = (Date.now() - new Date(user.createdAt).getTime()) / 86_400_000;
     if (ageDays < 1) throw forbidden('ACCOUNT_TOO_NEW', 'Creator tools unlock 24 hours after sign-up');
     await query(

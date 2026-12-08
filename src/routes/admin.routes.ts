@@ -24,6 +24,7 @@ import { mediaService } from '../services/media.service.js';
 import { adminPurge, moderationService } from '../services/moderation.service.js';
 import { getSettings, updateSettings } from '../services/settings.service.js';
 import * as v from '../validators/index.js';
+import { verificationService } from '../services/verification.service.js';
 
 // ═══ /moderation — moderator+ ═══
 export const moderationRoutes = Router();
@@ -117,6 +118,24 @@ adminRoutes.patch('/users/:id', requirePermission('users.manage'), validate({ pa
   if (req.body.role !== undefined && req.user!.role !== 'admin') throw forbidden('ADMIN_ONLY', 'Only admins can change roles');
   res.json({ user: await adminService.updateUser(req.validated!.params.id, req.user!, req.body) });
 });
+// ── Verification badge requests (approve gives the badge; badges can also be set directly with PATCH /users/:id) ──
+const verificationListQuery = z.object({
+  status: z.enum(['pending', 'approved', 'rejected', 'all']).default('pending'),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+adminRoutes.get('/verification-requests', requirePermission('users.manage'), validate({ query: verificationListQuery }), async (req, res) => {
+  const q = req.validated!.query as z.infer<typeof verificationListQuery>;
+  res.json(await verificationService.list(q.status, q.page, q.limit));
+});
+adminRoutes.get('/verification-requests/count', requirePermission('users.manage'), async (_req, res) => {
+  res.json(await verificationService.pendingCount());
+});
+adminRoutes.post('/verification-requests/:id', requirePermission('users.manage'),
+  validate({ params: v.idParam, body: z.object({ decision: z.enum(['approve', 'reject']), note: z.string().trim().max(500).optional() }).strict() }),
+  async (req, res) => {
+    res.json(await verificationService.decide(req.validated!.params.id, req.user!, req.body.decision, req.body.note));
+  });
 adminRoutes.delete('/users/:id', requireRole('admin'), validate({ params: v.idParam }), async (req, res) => {
   await adminService.deleteUser(req.validated!.params.id, req.user!);
   res.json({ ok: true });

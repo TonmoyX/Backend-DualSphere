@@ -652,7 +652,6 @@ export const messageService = {
     if (!m) throw notFound('Message');
     if (m.sender_id !== userId || m.kind === 'system' || m.kind === 'heart' || m.kind === 'call') throw forbidden('NOT_OWNER', 'You can only edit your own messages');
     if (m.unsent_at || m.removed_by_mod) throw badRequest('GONE', 'This message was deleted');
-    if (Date.now() - new Date(m.created_at).getTime() > 48 * 3600_000) throw badRequest('TOO_OLD', 'Messages can only be edited for 48 hours');
     const text = cleanText(content);
     if (!text && !(m.media?.length > 0)) throw badRequest('EMPTY_MESSAGE', 'Message is empty');
     if (text.length > 2000) throw badRequest('TOO_LONG', 'Messages are limited to 2000 characters');

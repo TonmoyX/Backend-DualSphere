@@ -253,26 +253,26 @@ export const authService = {
 
   async verifyEmail(token: string) {
     // Look the link up even if it was used or expired, to give the right answer
-    const t = await one<{ user_id: string; used_at: Date | null; expires_at: Date; is_verified: boolean }>(
-      `SELECT et.user_id, et.used_at, et.expires_at, u.is_verified FROM email_tokens et JOIN users u ON u.id = et.user_id
+    const t = await one<{ user_id: string; used_at: Date | null; expires_at: Date; email_verified: boolean }>(
+      `SELECT et.user_id, et.used_at, et.expires_at, u.email_verified FROM email_tokens et JOIN users u ON u.id = et.user_id
         WHERE et.token_hash = $1 AND et.type = 'verify'`,
       [sha256(token)],
     );
     if (!t) throw badRequest('INVALID_TOKEN', "This verification link isn't valid. Tap “Resend” on the site to get a new one.");
-    if (t.is_verified) return { verified: true, already: true }; // e.g. clicked a second email after verifying
+    if (t.email_verified) return { verified: true, already: true }; // e.g. clicked a second email after verifying
     if (t.used_at || t.expires_at.getTime() < Date.now()) {
       throw badRequest('TOKEN_EXPIRED', 'This verification link has expired. Tap “Resend” on the site to get a new one.');
     }
-    await query('UPDATE users SET is_verified = true WHERE id = $1', [t.user_id]);
+    await query('UPDATE users SET email_verified = true WHERE id = $1' /* email only — the badge is granted by staff */, [t.user_id]);
     // Verified: retire every outstanding verification link for this account
     await query(`UPDATE email_tokens SET used_at = now() WHERE user_id = $1 AND type = 'verify' AND used_at IS NULL`, [t.user_id]);
     return { verified: true, already: false };
   },
 
   async resendVerification(userId: string) {
-    const u = await one('SELECT email, is_verified FROM users WHERE id = $1', [userId]);
+    const u = await one('SELECT email, email_verified FROM users WHERE id = $1', [userId]);
     if (!u) return { sent: false, alreadyVerified: false };
-    if (u.is_verified) return { sent: false, alreadyVerified: true };
+    if (u.email_verified) return { sent: false, alreadyVerified: true };
     // One email per minute — several resends in a row just bury the right one
     const last = await one<{ age: number }>(
       `SELECT extract(epoch FROM now() - max(created_at))::int AS age FROM email_tokens WHERE user_id = $1 AND type = 'verify'`,

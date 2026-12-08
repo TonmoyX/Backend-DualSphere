@@ -199,11 +199,11 @@ function broadcastStaffPresence() {
 async function socketViewer(socket: Socket): Promise<import('../types/index.js').AuthUser | undefined> {
   const u = socket.data.user as { id: string } | undefined;
   if (!u) return undefined;
-  const row = await one<any>('SELECT id, role, username, is_verified, mfa_enabled, created_at, permissions, is_banned FROM users WHERE id = $1', [u.id]);
+  const row = await one<any>('SELECT id, role, username, is_verified, email_verified, mfa_enabled, created_at, permissions, is_banned FROM users WHERE id = $1', [u.id]);
   if (!row || row.is_banned) return undefined;
   const { effectivePermissions } = await import('./permissions.js');
   return {
-    id: row.id, sessionId: '', role: row.role, username: row.username, isVerified: !!row.is_verified, mfaEnabled: !!row.mfa_enabled,
+    id: row.id, sessionId: '', role: row.role, username: row.username, isVerified: !!row.is_verified, emailVerified: !!row.email_verified, mfaEnabled: !!row.mfa_enabled,
     createdAt: row.created_at, permissions: effectivePermissions(row.role, row.permissions),
   };
 }

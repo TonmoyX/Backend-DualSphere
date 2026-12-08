@@ -9,7 +9,10 @@ export interface AuthUser {
   sessionId: string;
   role: Role;
   username: string;
+  /** The verification BADGE (granted by staff). */
   isVerified: boolean;
+  /** Verified their email address (gates posting when the site requires it). */
+  emailVerified: boolean;
   mfaEnabled: boolean;
   createdAt: Date;
   /** Staff permissions (admins: all, moderators: as granted, users: none). */

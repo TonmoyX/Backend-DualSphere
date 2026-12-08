@@ -44,10 +44,10 @@ export async function attachUser(req: Request, res: Response, next: NextFunction
   }
 
   const row = await one<{
-    id: string; role: Role; username: string; is_verified: boolean; mfa_enabled: boolean;
+    id: string; role: Role; username: string; is_verified: boolean; email_verified: boolean; mfa_enabled: boolean;
     is_banned: boolean; ban_reason: string | null; banned_until: Date | null; created_at: Date; permissions: string[] | null;
   }>(
-    `SELECT u.id, u.role, u.username, u.is_verified, u.mfa_enabled, u.is_banned, u.ban_reason, u.banned_until, u.created_at, u.permissions
+    `SELECT u.id, u.role, u.username, u.is_verified, u.email_verified, u.mfa_enabled, u.is_banned, u.ban_reason, u.banned_until, u.created_at, u.permissions
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.id = $1 AND s.user_id = $2 AND s.revoked_at IS NULL AND s.expires_at > now()`,
     [v.claims.sid, v.claims.sub],
@@ -75,6 +75,7 @@ export async function attachUser(req: Request, res: Response, next: NextFunction
     role: row.role, // fresh from DB, not from the token
     username: row.username,
     isVerified: row.is_verified,
+    emailVerified: row.email_verified,
     mfaEnabled: row.mfa_enabled,
     createdAt: row.created_at,
     permissions: effectivePermissions(row.role, row.permissions), // read fresh every request → changes apply instantly

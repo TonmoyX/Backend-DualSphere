@@ -256,7 +256,7 @@ export async function announceCommunityPost(communityId: string, post: unknown, 
 
 export const communityService = {
   async create(user: AuthUser, input: { name: string; slug: string; description?: string; visibility: CommunityVisibility; anonPolicy: AnonPolicy; postApproval?: boolean; tags?: string[] }) {
-    if (getSettings().features.requireEmailVerification && !user.isVerified) throw forbidden('EMAIL_NOT_VERIFIED', 'Verify your email before creating a community');
+    if (getSettings().features.requireEmailVerification && !user.emailVerified) throw forbidden('EMAIL_NOT_VERIFIED', 'Verify your email before creating a community');
     const slug = input.slug.trim().toLowerCase();
     assertSlug(slug);
     const name = cleanText(input.name).slice(0, 60);

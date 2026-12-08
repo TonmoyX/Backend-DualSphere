@@ -11,8 +11,8 @@ async function upsertUser(u: { username: string; email: string; password: string
   const existing = await one('SELECT id FROM users WHERE lower(username) = lower($1)', [u.username]);
   if (existing) return existing.id as string;
   const row = await one(
-    `INSERT INTO users (username, email, password_hash, display_name, role, bio, is_verified, created_at)
-     VALUES ($1,$2,$3,$4,$5,$6,true, now() - interval '3 days') RETURNING id`,
+    `INSERT INTO users (username, email, password_hash, display_name, role, bio, is_verified, email_verified, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,true,true, now() - interval '3 days') RETURNING id`,
     [u.username, u.email, await bcrypt.hash(u.password, 12), u.displayName, u.role, u.bio ?? ''],
   );
   console.log(`  + ${u.role.padEnd(9)} ${u.username}  (${u.email})`);

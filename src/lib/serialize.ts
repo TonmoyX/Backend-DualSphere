@@ -115,6 +115,7 @@ export function selfUser(row: any, anonAccountAgeHours: number) {
     ...publicUser(row),
     ...profileDetails(row),
     email: row.email,
+    emailVerified: !!row.email_verified,
     mfaEnabled: !!row.mfa_enabled,
     birthDate: row.birth_date ?? null,
     birthdayDisplay: (row.birthday_display ?? 'hidden') as 'hidden' | 'day_month' | 'full',

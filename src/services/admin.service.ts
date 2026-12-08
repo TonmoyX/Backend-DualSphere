@@ -13,7 +13,7 @@ const esc = (q: string) => `%${q.replace(/[%_\\]/g, '\\$&')}%`;
 function adminUser(r: any) {
   return {
     id: r.id, username: r.username, email: r.email, displayName: r.display_name, bio: r.bio, avatarUrl: r.avatar_url,
-    role: r.role, isVerified: r.is_verified, isBanned: r.is_banned, banReason: r.ban_reason, bannedUntil: r.banned_until,
+    role: r.role, isVerified: r.is_verified, emailVerified: !!r.email_verified, isBanned: r.is_banned, banReason: r.ban_reason, bannedUntil: r.banned_until,
     abuseScore: r.abuse_score, postCount: r.post_count, mfaEnabled: r.mfa_enabled, lastLoginAt: r.last_login_at, createdAt: r.created_at,
     permissions: effectivePermissions(r.role, r.permissions), customPermissions: r.role === 'moderator' && r.permissions !== null,
   };
@@ -104,7 +104,7 @@ export const adminService = {
   },
 
   async updateUser(id: string, actor: AuthUser, input: any) {
-    const target = await one('SELECT id, role FROM users WHERE id = $1', [id]);
+    const target = await one('SELECT id, role, is_verified FROM users WHERE id = $1', [id]);
     if (!target) throw notFound('User');
     if (input.role && id === actor.id) throw forbidden('SELF_ACTION', 'You cannot change your own role');
     assertCanManage(actor, target, id);
@@ -133,6 +133,10 @@ export const adminService = {
       }, c);
     });
     if (input.role && input.role !== target.role) emit.revoke(id, { reason: 'role_changed' });
+    if (input.isVerified !== undefined && input.isVerified !== target.is_verified) {
+      const { verificationService } = await import('./verification.service.js'); // lazy: avoids an import cycle
+      await verificationService.afterDirectChange(id, actor, !!input.isVerified);
+    }
     return this.getUser(id);
   },
 

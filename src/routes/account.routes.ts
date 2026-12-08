@@ -11,6 +11,7 @@ import { clearAuthCookies } from '../services/auth.service.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { suspensionService } from '../services/suspension.service.js';
 import { isPushToken, removeToken, saveToken } from '../lib/push.js';
+import { VERIFICATION_CATEGORIES, verificationService } from '../services/verification.service.js';
 
 // ── /account — works for suspended accounts too (their session is limited to these + logout) ──
 export const accountRoutes = Router();
@@ -70,4 +71,21 @@ accountRoutes.delete('/push-tokens', validate({ body: pushTokenBody }), async (r
   if (!req.user) throw unauthorized();
   await removeToken(req.user.id, (req.body as z.infer<typeof pushTokenBody>).token);
   res.status(204).end();
+});
+
+// Verification badge — status and application (staff review it in the admin panel)
+accountRoutes.get('/verification', async (req, res) => {
+  if (!req.user) throw unauthorized();
+  res.set('Cache-Control', 'private, no-store');
+  res.json(await verificationService.status(req.user.id));
+});
+const verificationBody = z.object({
+  fullName: z.string().trim().min(2).max(100),
+  category: z.enum(VERIFICATION_CATEGORIES),
+  reason: z.string().trim().min(20).max(1500),
+  links: z.array(z.string().trim().url().max(300)).max(5).optional(),
+}).strict();
+accountRoutes.post('/verification', reportLimiter, validate({ body: verificationBody }), async (req, res) => {
+  if (!req.user) throw unauthorized();
+  res.status(201).json({ request: await verificationService.apply(req.user, req.body as z.infer<typeof verificationBody>) });
 });

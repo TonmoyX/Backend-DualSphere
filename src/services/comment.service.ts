@@ -55,7 +55,7 @@ export const commentService = {
   async create(postId: string, user: AuthUser, input: { content: string; parentId?: string | null; asPostAuthor?: boolean }) {
     const s = getSettings();
     if (!s.features.commentsEnabled) throw forbidden('COMMENTS_DISABLED', 'Comments are currently disabled');
-    if (s.features.requireEmailVerification && !user.isVerified) throw forbidden('EMAIL_NOT_VERIFIED', 'Verify your email first');
+    if (s.features.requireEmailVerification && !user.emailVerified) throw forbidden('EMAIL_NOT_VERIFIED', 'Verify your email first');
     const post = await postService.getVisible(postId, user);
     if (post.is_removed) throw notFound('Post');
 

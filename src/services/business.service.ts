@@ -47,7 +47,7 @@ function cleanUrl(u: string | undefined | null) {
 
 export const businessService = {
   async create(user: AuthUser, input: { name: string; slug: string; description?: string; category: string; website?: string }) {
-    if (!user.isVerified) throw forbidden('EMAIL_NOT_VERIFIED', 'Verify your email first');
+    if (!user.emailVerified) throw forbidden('EMAIL_NOT_VERIFIED', 'Verify your email first');
     const slug = input.slug.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/.test(slug) || slug.includes('--') || RESERVED.has(slug)) throw badRequest('BAD_SLUG', 'Pick a different link name');
     const owned = await one<{ n: number }>(`SELECT count(*)::int AS n FROM business_members m JOIN business_pages b ON b.id = m.business_id WHERE m.user_id = $1 AND m.role = 'owner' AND b.deleted_at IS NULL`, [user.id]);
