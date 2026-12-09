@@ -4,6 +4,7 @@ import { billAdSpend, completeCampaigns, optimizeCreatives, rollupAdMetrics } fr
 import { cleanupFeedSessions } from './services/feed-ranking.service.js';
 import { purgeMessageArchive } from './services/investigation.service.js';
 import { startWorker } from './services/jobs.service.js';
+import { purgeVerificationDocuments } from './services/verification.service.js';
 import { expireMemberships, expireStaleCheckouts, releaseHeldEarnings } from './services/payment.service.js';
 
 const MIN = 60_000;
@@ -21,6 +22,7 @@ export function runWorker() {
       { name: 'feed-cleanup', everyMs: 60 * MIN, run: cleanupFeedSessions },
       { name: 'ad-optimize', everyMs: 60 * MIN, run: optimizeCreatives },
       { name: 'message-archive-purge', everyMs: 60 * MIN, run: purgeMessageArchive }, // 90-day retention
+      { name: 'verification-docs-purge', everyMs: 60 * MIN, run: purgeVerificationDocuments }, // ID images
     ],
   );
 }

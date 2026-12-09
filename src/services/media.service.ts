@@ -36,7 +36,7 @@ function compatible(sniffed: string | null, declared: string) {
 
 const AUDIO_MAX_MB = 20;
 
-function sniff(buf: Buffer): string | null {
+export function sniff(buf: Buffer): string | null {
   const hex = buf.subarray(0, 12).toString('hex');
   if (hex.startsWith('ffd8ff')) return 'image/jpeg';
   if (hex.startsWith('89504e47')) return 'image/png';

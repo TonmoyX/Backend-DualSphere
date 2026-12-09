@@ -1,4 +1,4 @@
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { one, tx } from '../config/db.js';
@@ -11,7 +11,7 @@ import { clearAuthCookies } from '../services/auth.service.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { suspensionService } from '../services/suspension.service.js';
 import { isPushToken, removeToken, saveToken } from '../lib/push.js';
-import { VERIFICATION_CATEGORIES, verificationService } from '../services/verification.service.js';
+import { DOC_MAX_BYTES, DOCUMENT_TYPES, VERIFICATION_CATEGORIES, verificationService } from '../services/verification.service.js';
 
 // ── /account — works for suspended accounts too (their session is limited to these + logout) ──
 export const accountRoutes = Router();
@@ -84,7 +84,16 @@ const verificationBody = z.object({
   category: z.enum(VERIFICATION_CATEGORIES),
   reason: z.string().trim().min(20).max(1500),
   links: z.array(z.string().trim().url().max(300)).max(5).optional(),
+  documentType: z.enum(DOCUMENT_TYPES),
+  documentIds: z.array(z.string().uuid()).min(1).max(2),
 }).strict();
+// One ID photo per call: the raw image is the body (Content-Type image/*). Stored encrypted, never in the media bucket.
+accountRoutes.post('/verification/documents', reportLimiter,
+  express.raw({ type: () => true, limit: DOC_MAX_BYTES + 1024 }),
+  async (req, res) => {
+    if (!req.user) throw unauthorized();
+    res.status(201).json(await verificationService.uploadDocument(req.user.id, req.body));
+  });
 accountRoutes.post('/verification', reportLimiter, validate({ body: verificationBody }), async (req, res) => {
   if (!req.user) throw unauthorized();
   res.status(201).json({ request: await verificationService.apply(req.user, req.body as z.infer<typeof verificationBody>) });

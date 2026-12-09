@@ -18,6 +18,20 @@ export function aesDecrypt(payload: string, keyHex: string): string {
   return Buffer.concat([decipher.update(Buffer.from(encHex, 'hex')), decipher.final()]).toString('utf8');
 }
 
+/** AES-256-GCM over raw bytes (ID document images). */
+export function aesEncryptBytes(plain: Buffer, keyHex: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', Buffer.from(keyHex, 'hex'), iv);
+  const data = Buffer.concat([cipher.update(plain), cipher.final()]);
+  return { iv, tag: cipher.getAuthTag(), data };
+}
+
+export function aesDecryptBytes(enc: { iv: Buffer; tag: Buffer; data: Buffer }, keyHex: string): Buffer {
+  const decipher = createDecipheriv('aes-256-gcm', Buffer.from(keyHex, 'hex'), enc.iv);
+  decipher.setAuthTag(enc.tag);
+  return Buffer.concat([decipher.update(enc.data), decipher.final()]);
+}
+
 export function hmacHex(key: string, data: string): string {
   return createHmac('sha256', key).update(data).digest('hex');
 }

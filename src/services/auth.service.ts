@@ -88,8 +88,11 @@ async function checkDevice(req: Request, user: { id: string; email: string; role
   if (!known && existing.rowCount! > 0) {
     const ua = String(req.headers['user-agent'] ?? 'unknown').slice(0, 120);
     await notificationService.create({ userId: user.id, type: 'security', message: `New sign-in from ${ua}` });
-    const t = mailTemplates.newDevice(new Date().toUTCString(), ua);
-    void sendMail(user.email, t.subject, t.text, t.html);
+    // Also by email — only while addresses are verified (otherwise it could go to someone who never signed up)
+    if (getSettings().features.requireEmailVerification) {
+      const t = mailTemplates.newDevice(new Date().toUTCString(), ua);
+      void sendMail(user.email, t.subject, t.text, t.html);
+    }
     await auditService.log({ actorId: user.id, actorRole: user.role, action: 'NEW_DEVICE_LOGIN', targetId: user.id, targetType: 'user', metadata: { ipHash: hashIp(req.ip) } });
   }
 }
@@ -128,7 +131,8 @@ export const authService = {
   async signup(req: Request, res: Response, input: { username: string; email: string; password: string; displayName: string; birthDate: string; gender: string; website?: string }) {
     if (input.website) throw badRequest('INVALID', 'Unable to create account'); // honeypot
     if (!getSettings().features.registrationEnabled) throw forbidden('REGISTRATION_CLOSED', 'Registration is currently closed');
-    // Only real inboxes: no disposable domains, and the domain must accept mail (MX). The link proves the rest.
+    // Only real inboxes: no disposable domains, and the domain must accept mail (MX). With email verification on,
+    // the link proves the rest.
     await assertDeliverableEmail(input.email);
 
     const clash = await one<{ username_taken: boolean; email_taken: boolean }>(
@@ -146,9 +150,13 @@ export const authService = {
       [input.username, input.email, hash, input.displayName, input.birthDate, input.gender],
     );
 
-    const token = await issueEmailToken(user!.id, 'verify');
-    const t = mailTemplates.verify(`${env.FRONTEND_URL}/verify-email?token=${token}`);
-    void sendMail(user!.email, t.subject, t.text, t.html);
+    // Verification link — only when the admin requires verified emails (Settings → "Require verified email").
+    // Turned off, sign-up sends no email at all; SMTP is then only used for password resets.
+    if (getSettings().features.requireEmailVerification) {
+      const token = await issueEmailToken(user!.id, 'verify');
+      const t = mailTemplates.verify(`${env.FRONTEND_URL}/verify-email?token=${token}`);
+      void sendMail(user!.email, t.subject, t.text, t.html);
+    }
 
     await createSession(req, res, user!);
     await query(`INSERT INTO known_devices (user_id, fingerprint) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [user!.id, deviceFingerprint(req)]);

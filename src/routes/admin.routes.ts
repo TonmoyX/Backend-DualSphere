@@ -136,6 +136,22 @@ adminRoutes.post('/verification-requests/:id', requirePermission('users.manage')
   async (req, res) => {
     res.json(await verificationService.decide(req.validated!.params.id, req.user!, req.body.decision, req.body.note));
   });
+adminRoutes.delete('/verification-requests/:id', requirePermission('users.manage'), validate({ params: v.idParam }), async (req, res) => {
+  res.json(await verificationService.remove(req.validated!.params.id, req.user!));
+});
+// ID document image of a pending request — decrypted on the fly, never cached, every view audited.
+adminRoutes.get('/verification-requests/:id/documents/:docId', requirePermission('users.manage'),
+  validate({ params: z.object({ id: z.string().uuid(), docId: z.string().uuid() }) }),
+  async (req, res) => {
+    const { id, docId } = req.validated!.params as { id: string; docId: string };
+    const doc = await verificationService.readDocument(id, docId);
+    await auditService.log({
+      actorId: req.user!.id, actorRole: req.user!.role, action: 'VERIFICATION_DOC_VIEW',
+      targetId: doc.userId, targetType: 'user', metadata: { requestId: id, side: doc.side },
+    });
+    res.set({ 'Content-Type': doc.mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline' });
+    res.send(doc.bytes);
+  });
 adminRoutes.delete('/users/:id', requireRole('admin'), validate({ params: v.idParam }), async (req, res) => {
   await adminService.deleteUser(req.validated!.params.id, req.user!);
   res.json({ ok: true });
