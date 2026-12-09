@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { env, paymentsTestMode } from '../config/env.js';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
-import { confirmStripeSession, verifySslcommerz, verifyStripe } from '../lib/payment-providers.js';
+import { confirmStripeSession, resultUrl, verifySslcommerz, verifyStripe } from '../lib/payment-providers.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
 import { paymentLimiter } from '../middleware/rateLimit.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
@@ -102,6 +102,7 @@ paymentRoutes.post('/', requireAuth, paymentLimiter, validate({ body: z.object({
   currency: currency.optional(),
   note: z.string().trim().max(200).optional(),
   phone: z.string().trim().max(20).optional(),
+  client: z.enum(['web', 'app']).optional(),
 }).strict() }), async (req, res) => {
   res.status(201).json(await paymentService.create(req.user!, req.body));
 });
@@ -145,7 +146,7 @@ paymentRoutes.post('/return/sslcommerz', express.urlencoded({ extended: false, l
     logger.error({ err }, 'sslcommerz return failed');
   }
   const id = /^[0-9a-f-]{36}$/i.test(fields.tran_id ?? '') ? fields.tran_id : '';
-  res.redirect(303, `${env.FRONTEND_URL}/checkout/result?payment=${id}&outcome=${outcome === 'succeeded' || outcome === 'duplicate' ? 'processing' : 'failed'}`);
+  res.redirect(303, resultUrl(id, outcome === 'succeeded' || outcome === 'duplicate' ? 'processing' : 'failed', req.query.app === '1'));
 });
 
 /** Provider webhooks. Mounted in app.ts BEFORE express.json so the raw body is available for signature checks. */

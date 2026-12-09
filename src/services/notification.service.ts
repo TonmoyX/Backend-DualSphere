@@ -1,5 +1,6 @@
 import { query } from '../config/db.js';
-import { emit } from '../lib/realtime.js';
+import { pushToUser } from '../lib/push.js';
+import { emit, isOnline } from '../lib/realtime.js';
 import { decodeCursor, encodeCursor } from '../lib/serialize.js';
 import { identityService } from './identity.service.js';
 
@@ -47,6 +48,37 @@ async function ownedAnon(userId: string, where: string, params: unknown[]) {
   return rows.filter((r) => mine.has(r.post_id) && r.actor_id !== userId);
 }
 
+const PUSH_TEXT: Record<NewNotification['type'], string> = {
+  like: 'liked your post', comment: 'commented on your post', reply: 'replied to your comment', share: 'shared your post',
+  tag: 'tagged you in a post', friend_request: 'sent you a friend request', friend_accept: 'accepted your friend request',
+  security: '', system: '', moderation: '',
+};
+
+/** Phone push text for an identity notification (anonymous actors stay "Anonymous"). Best-effort. */
+async function pushNotification(n: NewNotification, id: string) {
+  try {
+    let who = 'Someone';
+    let username: string | null = null;
+    if (n.actorAnon) who = 'Anonymous';
+    else if (n.actorId) {
+      const { rows } = await query<{ display_name: string; username: string }>('SELECT display_name, username FROM users WHERE id = $1', [n.actorId]);
+      who = rows[0]?.display_name ?? who;
+      username = rows[0]?.username ?? null;
+    }
+    const verb = PUSH_TEXT[n.type];
+    const body = verb ? `${who} ${verb}` : (n.message ?? '').slice(0, 160);
+    if (!body) return;
+    await pushToUser(n.userId, {
+      title: verb ? 'DualSphere' : n.type === 'security' ? 'Security alert' : 'DualSphere',
+      body,
+      data: { type: 'notification', id, kind: n.type, postId: n.postId ?? null, username },
+      channelId: 'default',
+    });
+  } catch {
+    // push is best-effort
+  }
+}
+
 /**
  * NOTE (privacy): `notifications` rows are only ever for IDENTITY recipients. The hidden author of an
  * anonymous post is notified through `anon_notifications`, which has no recipient column (see createAnon).
@@ -60,6 +92,8 @@ export const notificationService = {
       [n.userId, n.type, n.actorAnon ? null : (n.actorId ?? null), n.postId ?? null, n.commentId ?? null, n.message ?? null, !!n.actorAnon],
     );
     emit.user(n.userId, 'notification', { id: rows[0].id, type: n.type });
+    // App closed (no live connection): a phone push. While connected, the app shows it itself.
+    if (!isOnline(n.userId)) void pushNotification(n, rows[0].id);
   },
 
   /**

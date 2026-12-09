@@ -34,6 +34,7 @@ export interface CreatePaymentInput {
   currency?: Currency;
   note?: string;
   phone?: string; // SSLCommerz requires the buyer's phone; forwarded only, never stored
+  client?: 'web' | 'app'; // 'app': the provider sends the buyer back to the mobile app afterwards
 }
 
 async function assertNotBlocked(a: string, b: string) {
@@ -159,6 +160,7 @@ export const paymentService = {
       const { redirectUrl, providerRef } = await startCheckout(input.provider, {
         paymentId, amountMinor: amount, currency, description,
         customer: { name: payer.display_name, email: payer.email, phone: input.phone?.replace(/[\s-]/g, '') },
+        app: input.client === 'app',
       });
       if (providerRef) await query('UPDATE payments SET provider_ref = $2, updated_at = now() WHERE id = $1', [paymentId, providerRef]);
       return { paymentId, redirectUrl, amountMinor: amount, currency };

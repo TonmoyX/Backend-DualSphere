@@ -19,6 +19,8 @@ export interface CheckoutInput {
   currency: Currency;
   description: string;
   customer: { name: string; email: string; phone?: string };
+  /** Started from the mobile app: the result page offers a way back into the app. */
+  app?: boolean;
 }
 
 export interface VerifiedResult {
@@ -32,7 +34,8 @@ export interface VerifiedResult {
 
 const API = () => env.PUBLIC_API_URL.replace(/\/$/, '');
 const WEB = () => env.FRONTEND_URL.replace(/\/$/, '');
-const resultUrl = (paymentId: string, outcome: string) => `${WEB()}/checkout/result?payment=${paymentId}&outcome=${outcome}`;
+export const resultUrl = (paymentId: string, outcome: string, app = false) =>
+  `${WEB()}/checkout/result?payment=${paymentId}&outcome=${outcome}${app ? '&app=1' : ''}`;
 
 export function configuredProviders(currency: Currency): ProviderName[] {
   const list: ProviderName[] = [];
@@ -70,8 +73,8 @@ async function stripeCheckout(i: CheckoutInput) {
     client_reference_id: i.paymentId,
     'metadata[payment_id]': i.paymentId,
     customer_email: i.customer.email,
-    success_url: `${resultUrl(i.paymentId, 'processing')}&session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: resultUrl(i.paymentId, 'canceled'),
+    success_url: `${resultUrl(i.paymentId, 'processing', i.app)}&session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: resultUrl(i.paymentId, 'canceled', i.app),
     expires_at: String(Math.floor(Date.now() / 1000) + 60 * 60),
   });
   const res = await fetch('https://api.stripe.com/v1/checkout/sessions', {
@@ -93,9 +96,9 @@ async function sslcommerzCheckout(i: CheckoutInput) {
     total_amount: (i.amountMinor / 100).toFixed(2),
     currency: i.currency,
     tran_id: i.paymentId,
-    success_url: `${API()}/api/v1/payments/return/sslcommerz`,
-    fail_url: `${API()}/api/v1/payments/return/sslcommerz`,
-    cancel_url: `${API()}/api/v1/payments/return/sslcommerz`,
+    success_url: `${API()}/api/v1/payments/return/sslcommerz${i.app ? '?app=1' : ''}`,
+    fail_url: `${API()}/api/v1/payments/return/sslcommerz${i.app ? '?app=1' : ''}`,
+    cancel_url: `${API()}/api/v1/payments/return/sslcommerz${i.app ? '?app=1' : ''}`,
     ipn_url: `${API()}/api/v1/payments/webhooks/sslcommerz`,
     cus_name: i.customer.name.slice(0, 50) || 'DualSphere user',
     cus_email: i.customer.email,
