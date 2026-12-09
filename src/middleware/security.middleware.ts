@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import { corsOrigins } from '../config/env.js';
+import { corsOrigins, env, isProd } from '../config/env.js';
 import { forbidden, AppError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { getSettings } from '../services/settings.service.js';
@@ -13,6 +13,20 @@ export function originGuard(req: Request, _res: Response, next: NextFunction) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   const origin = req.headers.origin;
   if (origin && !corsOrigins.includes(origin)) throw forbidden('BAD_ORIGIN', 'Origin not allowed');
+  next();
+}
+
+/**
+ * The visitor's real address. Render serves every app through Cloudflare and then its own proxy, so req.ip is an
+ * edge address shared by many unrelated people: they'd all share one rate-limit bucket (one busy edge → everyone
+ * gets "Too many requests", e.g. a chat photo that fails to send) and one honeypot block. Cloudflare sets
+ * CF-Connecting-IP to the visitor's address and overwrites any value a client sends.
+ */
+const trustCf = env.TRUST_CF_IP ? env.TRUST_CF_IP === 'true' : isProd;
+const IP_TEXT = /^[0-9a-f:.]{2,45}$/i;
+export function realClientIp(req: Request, _res: Response, next: NextFunction) {
+  const cf = req.headers['cf-connecting-ip'];
+  if (trustCf && typeof cf === 'string' && IP_TEXT.test(cf)) Object.defineProperty(req, 'ip', { value: cf, configurable: true, enumerable: true });
   next();
 }
 

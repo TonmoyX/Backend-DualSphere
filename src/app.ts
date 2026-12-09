@@ -8,7 +8,7 @@ import { UPLOAD_DIR } from './lib/storage.js';
 import { attachUser } from './middleware/auth.middleware.js';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
 import { globalLimiter } from './middleware/rateLimit.middleware.js';
-import { honeypot, maintenanceGuard, originGuard } from './middleware/security.middleware.js';
+import { honeypot, maintenanceGuard, originGuard, realClientIp } from './middleware/security.middleware.js';
 import { adminRoutes, moderationRoutes } from './routes/admin.routes.js';
 import authRoutes from './routes/auth.routes.js';
 import { accountRoutes } from './routes/account.routes.js';
@@ -27,6 +27,7 @@ export function createApp() {
   const app = express();
   app.disable('x-powered-by');
   if (env.TRUST_PROXY) app.set('trust proxy', env.TRUST_PROXY);
+  app.use(realClientIp); // before anything that keys on the address (honeypot, rate limits, session IP hashes)
 
   app.use(
     helmet({

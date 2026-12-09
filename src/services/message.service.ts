@@ -465,6 +465,21 @@ export const messageService = {
       const r = await one('SELECT 1 FROM messages WHERE id = $1 AND conversation_id = $2', [input.replyToId, conversationId]);
       if (!r) throw badRequest('BAD_REPLY', 'The message you replied to is gone');
     }
+    // The same photos sent again (the app retrying after the reply was lost on a weak connection): they're already in
+    // a message of ours in this chat → hand that message back instead of failing with "invalid attachments".
+    if (mediaIds.length) {
+      const dup = await one<{ id: string }>(
+        `SELECT m.id FROM messages m
+          WHERE m.conversation_id = $1 AND m.sender_id = $2 AND m.created_at > now() - interval '1 day'
+            AND (SELECT count(*) FROM media x WHERE x.message_id = m.id AND x.id = ANY($3::uuid[])) = $4
+          ORDER BY m.created_at DESC LIMIT 1`,
+        [conversationId, user.id, mediaIds, new Set(mediaIds).size],
+      );
+      if (dup) {
+        const row = await one(`${MESSAGE_SELECT} WHERE m.id = $1`, [dup.id]);
+        if (row) return serializeMessage(row, user.id);
+      }
+    }
     const media = await mediaService.claimable(mediaIds, user.id, 'message');
     const kind = input.heart ? 'heart' : media.length ? 'media' : 'text';
 

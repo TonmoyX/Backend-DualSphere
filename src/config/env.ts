@@ -26,6 +26,10 @@ const schema = z.object({
   // subdomains) — the cookie is then Secure + Partitioned, and CSRF is still blocked by the Origin check.
   COOKIE_SAMESITE: z.enum(['strict', 'lax', 'none']).optional(),
   TRUST_PROXY: z.coerce.number().default(0),
+  // Behind Cloudflare (Render puts every *.onrender.com service behind it): take the visitor's address from the
+  // CF-Connecting-IP header, which Cloudflare always overwrites. Otherwise req.ip is a shared edge/proxy address and
+  // every visitor coming through it shares one rate-limit bucket (and one honeypot block). Default: on in production.
+  TRUST_CF_IP: z.enum(['true', 'false']).optional(),
 
   JWT_ACCESS_SECRET: hex32,
   JWT_REFRESH_SECRET: hex32,
