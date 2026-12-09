@@ -12,7 +12,7 @@ const schema = z.object({
   // chain isn't verified — the traffic is still encrypted. Leave false for a local database.
   DATABASE_SSL: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   // Max connections in the pool. Keep it under the host's pooler limit (Supabase free ≈ 15).
-  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(20),
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   REDIS_URL: z.string().optional(),
 
   // Comma-separated list of allowed browser origins (frontend + admin)

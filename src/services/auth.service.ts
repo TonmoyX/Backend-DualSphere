@@ -229,22 +229,38 @@ export const authService = {
     }
 
     if (s.prev_token_hash === hash) {
-      // An old token was replayed. Inside the grace window it's a multi-tab race; outside it's likely theft.
-      if (s.rotated_at && Date.now() - new Date(s.rotated_at).getTime() < GRACE_MS) {
+      // The previous token came back. Only the newest token is ever rotated, so this means the token issued last time
+      // never reached the client: the response was lost (weak mobile signal, the app was put to sleep or killed
+      // mid-request) — or two tabs refreshed at once. Signing people out for that was the "random logout".
+      // Same device → hand out a fresh token. A *different* device presenting it → likely a stolen token: revoke.
+      const sameDevice = (req.headers['user-agent'] ?? '').slice(0, 300) === (s.user_agent ?? '');
+      const inGrace = s.rotated_at && Date.now() - new Date(s.rotated_at).getTime() < GRACE_MS;
+      if (inGrace) {
+        // Two tabs / requests at once: the other one already got the new token (browsers share it via the cookie
+        // jar), so only a fresh access token here. The old token keeps working until the next rotation.
         setAccessCookie(res, signAccessToken({ sub: s.user_id, sid: s.id, role: s.role }));
         return { ok: true };
       }
-      await query('UPDATE sessions SET revoked_at = now() WHERE id = $1', [s.id]);
-      await auditService.log({ actorId: s.user_id, action: 'REFRESH_TOKEN_REUSE', targetId: s.id, targetType: 'session' });
-      clearAuthCookies(res);
-      throw unauthorized('SESSION_INVALID', 'Session revoked for security reasons');
+      if (!sameDevice) {
+        await query('UPDATE sessions SET revoked_at = now() WHERE id = $1', [s.id]);
+        await auditService.log({ actorId: s.user_id, action: 'REFRESH_TOKEN_REUSE', targetId: s.id, targetType: 'session' });
+        clearAuthCookies(res);
+        throw unauthorized('SESSION_INVALID', 'Session revoked for security reasons');
+      }
+      // Same device, the new token never arrived: issue another one and keep the old token valid as "previous"
+      // (so losing this response too doesn't sign them out either)
     }
 
+    // Rotate. The session's lifetime also restarts: people who keep using the app stay signed in; only a session
+    // unused for REFRESH_TOKEN_TTL_DAYS expires (it used to end a fixed number of days after sign-in, however active).
     const next = randomToken(48);
+    const replayed = s.prev_token_hash === hash;
     await query(
-      `UPDATE sessions SET prev_token_hash = refresh_token_hash, refresh_token_hash = $2, rotated_at = now(), last_used_at = now()
+      `UPDATE sessions SET prev_token_hash = CASE WHEN $3 THEN prev_token_hash ELSE refresh_token_hash END,
+              refresh_token_hash = $2, rotated_at = now(), last_used_at = now(),
+              expires_at = GREATEST(expires_at, now() + ($4 || ' days')::interval)
         WHERE id = $1`,
-      [s.id, sha256(next)],
+      [s.id, sha256(next), replayed, String(env.REFRESH_TOKEN_TTL_DAYS)],
     );
     setAccessCookie(res, signAccessToken({ sub: s.user_id, sid: s.id, role: s.role }));
     setRefreshCookie(res, next);
