@@ -12,7 +12,7 @@ function formatUptime(totalSeconds: number) {
   return parts.join(' ');
 }
 
-async function pingDb(): Promise<{ ok: boolean; ms: number }> {
+export async function pingDb(): Promise<{ ok: boolean; ms: number }> {
   const start = performance.now();
   try {
     await Promise.race([

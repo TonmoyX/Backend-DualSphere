@@ -18,7 +18,7 @@ import { adminFeedbackRoutes, feedbackRoutes } from './routes/feedback.routes.js
 import postRoutes from './routes/post.routes.js';
 import { blockRoutes, conversationRoutes, messageRoutes } from './routes/message.routes.js';
 import { friendRoutes } from './routes/friend.routes.js';
-import { enginePage } from './routes/engine.routes.js';
+import { enginePage, pingDb } from './routes/engine.routes.js';
 import { communityRoutes } from './routes/community.routes.js';
 import { creatorRoutes, paymentRoutes, paymentWebhook, walletRoutes } from './routes/money.routes.js';
 import { adRoutes, businessRoutes } from './routes/ads.routes.js';
@@ -83,7 +83,17 @@ export function createApp() {
   app.get('/icon.png', (_req, res) => res.set(iconHeaders).sendFile(path.join(publicDir, 'icon.png')));
 
   app.get('/', enginePage);
-  app.get('/health', (_req, res) => res.json({ ok: true, time: new Date().toISOString() }));
+  // Liveness: always 200 while the process runs (safe as Render's health check — a database outage must not make
+  // Render restart or block deploys), with the database state included for anyone reading it.
+  app.get('/health', async (_req, res) => {
+    const db = await pingDb();
+    res.set('Cache-Control', 'no-store').json({ ok: true, db: db.ok ? 'ok' : 'down', dbMs: db.ms, time: new Date().toISOString() });
+  });
+  // Readiness for uptime monitors (UptimeRobot etc.): 503 when the database doesn't answer, so they alert on it.
+  app.get('/health/db', async (_req, res) => {
+    const db = await pingDb();
+    res.set('Cache-Control', 'no-store').status(db.ok ? 200 : 503).json({ ok: db.ok, db: db.ok ? 'ok' : 'down', dbMs: db.ms, time: new Date().toISOString() });
+  });
 
   // Payment provider webhooks: raw body (signature checks), no cookies, no Origin header — must come before express.json
   app.post('/api/v1/payments/webhooks/:provider', express.raw({ type: '*/*', limit: '256kb' }), paymentWebhook);
