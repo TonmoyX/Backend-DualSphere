@@ -308,7 +308,12 @@ async function finishCall(c: Call, status: 'ended' | 'missed' | 'declined' | 'bu
 }
 
 function endCallsFor(userId: string, status: 'ended') {
-  for (const c of calls.values()) if (isParty(c, userId)) void finishCall(c, status);
+  for (const c of calls.values()) {
+    if (!isParty(c, userId)) continue;
+    // A call still ringing FOR this person keeps ringing: their phone may reconnect in a moment (the ring timeout ends it)
+    if (c.calleeId === userId && !c.acceptedAt) continue;
+    void finishCall(c, status);
+  }
 }
 
 function registerCallHandlers(socket: Socket, userId: string) {
@@ -328,12 +333,10 @@ function registerCallHandlers(socket: Socket, userId: string) {
         reply({ callId: call.id });
         return void finishCall(call, 'busy');
       }
+      // Not connected right now (phone asleep, app in the background, network switching)? Keep ringing anyway: the
+      // app's background connection usually comes back within seconds, and every new connection gets the calls still
+      // ringing for that person (see the connection handler). Only the ring timeout turns it into a missed call.
       const pushable = await hasTokens(peer).catch(() => false);
-      if (!isOnline(peer) && !pushable) {
-        // Nobody to ring (no open app, no phone to push to) — log a missed call straight away
-        reply({ callId: call.id });
-        return void finishCall(call, 'missed');
-      }
       const me = await one<{ username: string; display_name: string; avatar_url: string | null }>('SELECT username, display_name, avatar_url FROM users WHERE id = $1', [userId]);
       call.timer = setTimeout(() => void finishCall(call, 'missed'), RING_TIMEOUT_MS);
       call.incoming = {
