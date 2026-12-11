@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
+import { env } from '../config/env.js';
+import { aiChatEnabled } from '../lib/ai-chat.js';
 import { emit } from '../lib/realtime.js';
 
 /** Admin-controlled settings. Every key here can be changed live from the admin panel. */
@@ -48,6 +50,18 @@ export const settingsSchema = z.object({
     duplicateWindowMinutes: z.number().int().min(0).max(24 * 60),
     similarityThreshold: z.number().min(0.5).max(1),
     requireMfaForIdentityLookup: z.boolean(),
+  }),
+  /** AI assistant (DualSphere AI). Also needs GROQ_API_KEY on the server — without it the assistant stays off whatever is set here. */
+  ai: z.object({
+    enabled: z.boolean(), // master switch for chat + every AI tool below
+    perDay: z.number().int().min(0).max(1000), // AI requests per person per day (chat messages, anonymity checks)
+    imagesEnabled: z.boolean(), // attach pictures to chat messages
+    maxImagesPerMessage: z.number().int().min(1).max(4),
+    voiceEnabled: z.boolean(), // speak instead of typing (speech → text)
+    anonCheckEnabled: z.boolean(), // "could this reveal who you are?" check on anonymous drafts
+    chatModel: z.string().trim().min(1).max(80),
+    visionModel: z.string().trim().min(1).max(80), // used for messages with pictures
+    maxReplyTokens: z.number().int().min(200).max(8000),
   }),
   /** Android app (APK, not on the Play Store): the app compares its own build number with these and offers the update. */
   app: z.object({
@@ -103,6 +117,17 @@ export const DEFAULT_SETTINGS: Settings = {
     similarityThreshold: 0.92,
     requireMfaForIdentityLookup: true,
   },
+  ai: {
+    enabled: true,
+    perDay: env.AI_CHAT_PER_DAY,
+    imagesEnabled: true,
+    maxImagesPerMessage: 4,
+    voiceEnabled: true,
+    anonCheckEnabled: true,
+    chatModel: env.AI_CHAT_MODEL,
+    visionModel: env.AI_VISION_MODEL,
+    maxReplyTokens: 1500,
+  },
   app: { latestVersionCode: 0, latestVersionName: '', minVersionCode: 0, apkUrl: null, releaseNotes: '' },
 };
 
@@ -133,6 +158,15 @@ export function publicSettings() {
       maxImageMb: s.limits.maxImageMb,
       maxVideoMb: s.limits.maxVideoMb,
       anonAccountAgeHours: s.limits.anonAccountAgeHours,
+    },
+    // What the apps need to show the AI screens (models and other admin-only values stay private)
+    ai: {
+      enabled: aiChatEnabled && s.ai.enabled,
+      perDay: s.ai.perDay,
+      images: s.ai.imagesEnabled,
+      maxImages: s.ai.maxImagesPerMessage,
+      voice: s.ai.voiceEnabled,
+      anonCheck: s.ai.anonCheckEnabled,
     },
     app: s.app,
   };

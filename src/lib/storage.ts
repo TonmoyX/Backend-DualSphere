@@ -1,6 +1,6 @@
-import { DeleteObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { mkdir, stat, unlink } from 'fs/promises';
+import { mkdir, readFile, stat, unlink } from 'fs/promises';
 import path from 'path';
 import { env, r2Enabled } from '../config/env.js';
 
@@ -67,6 +67,15 @@ export async function headObject(key: string, driver = storageDriver): Promise<{
   } catch {
     return null;
   }
+}
+
+/** Server-side read of a stored file (e.g. a picture the AI should look at). */
+export async function getObject(key: string, driver = storageDriver): Promise<Buffer> {
+  if (driver === 'r2') {
+    const r = await s3!.send(new GetObjectCommand({ Bucket: env.R2_BUCKET, Key: key }));
+    return Buffer.from(await r.Body!.transformToByteArray());
+  }
+  return readFile(localPath(key));
 }
 
 export async function deleteObject(key: string, driver = storageDriver) {

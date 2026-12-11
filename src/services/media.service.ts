@@ -147,7 +147,7 @@ export const mediaService = {
   async presign(
     userId: string,
     input: {
-      filename: string; contentType: string; size: number; purpose: 'post' | 'avatar' | 'cover' | 'message' | 'story' | 'community' | 'ad' | 'group';
+      filename: string; contentType: string; size: number; purpose: 'post' | 'avatar' | 'cover' | 'message' | 'story' | 'community' | 'ad' | 'group' | 'ai';
       meta?: { w?: number; h?: number; dur?: number };
       variants?: { name: VariantName; contentType: string; size: number }[];
     },
@@ -370,7 +370,7 @@ export const mediaService = {
   // ── admin ──
   async list(page: number, limit: number, kind?: string) {
     const params: unknown[] = [limit, (page - 1) * limit];
-    let where = 'WHERE 1=1';
+    let where = "WHERE purpose <> 'ai'"; // pictures sent to the AI assistant are private to their owner's chats
     if (kind === 'image' || kind === 'video') { params.push(kind); where += ` AND kind = $${params.length}`; }
     const { rows } = await query(`SELECT *, count(*) OVER() AS total FROM media ${where} ORDER BY created_at DESC LIMIT $1 OFFSET $2`, params);
     const totalBytes = await one<{ b: number }>(`SELECT coalesce(sum(size_bytes),0)::bigint AS b FROM media WHERE status <> 'pending'`);

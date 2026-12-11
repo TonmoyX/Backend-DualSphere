@@ -28,7 +28,7 @@ function make(prefix: string, opts: Partial<Options>): RequestHandler {
   });
 }
 
-let limiters: Record<'global' | 'auth' | 'post' | 'anon' | 'comment' | 'report' | 'upload' | 'message' | 'friend' | 'community' | 'payment' | 'adEvent' | 'aiJob', RequestHandler> | null = null;
+let limiters: Record<'global' | 'auth' | 'post' | 'anon' | 'comment' | 'report' | 'upload' | 'message' | 'friend' | 'community' | 'payment' | 'adEvent' | 'aiJob' | 'aiVoice', RequestHandler> | null = null;
 
 /** Must run after Redis connects (stores are bound at creation). Limits read live from admin settings. */
 export function initLimiters() {
@@ -75,6 +75,8 @@ export function initLimiters() {
     friend: make('friend', { windowMs: 60 * 60 * 1000, limit: 100, keyGenerator: (req) => `u:${req.user?.id ?? ip(req)}`, message: 'Too many friend requests — try again later.' }),
     report: make('report', { windowMs: HOUR, limit: 30, keyGenerator: (req) => `u:${req.user?.id ?? ip(req)}` }),
     upload: make('upload', { windowMs: HOUR, limit: 60, keyGenerator: (req) => `u:${req.user?.id ?? ip(req)}` }),
+    // Voice input (speech → text): doesn't use daily AI requests, so it gets its own cap
+    aiVoice: make('aiVoice', { windowMs: HOUR, limit: 60, keyGenerator: (req) => `u:${req.user?.id ?? ip(req)}`, message: 'Too many voice messages — try again in a while.' }),
     // Community writes (create, join, settings, moderation): generous for real use, blocks scripted abuse
     // Money: checkouts, payout requests, KYC, payout methods
     payment: make('payment', { windowMs: HOUR, limit: 40, keyGenerator: (req) => `u:${req.user?.id ?? ip(req)}`, message: 'Too many payment requests — try again later.' }),
@@ -96,6 +98,7 @@ export const anonPostLimiter = lazy('anon');
 export const commentLimiter = lazy('comment');
 export const reportLimiter = lazy('report');
 export const uploadLimiter = lazy('upload');
+export const aiVoiceLimiter = lazy('aiVoice');
 export const messageLimiter = lazy('message');
 export const friendLimiter = lazy('friend');
 export const communityLimiter = lazy('community');

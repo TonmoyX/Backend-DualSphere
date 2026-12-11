@@ -103,6 +103,13 @@ const schema = z.object({
   AI_JOBS_PER_DAY: z.coerce.number().int().min(0).max(1000).default(10),
   AI_MAX_VIDEO_SEC: z.coerce.number().int().min(5).max(600).default(90),
   FFMPEG_PATH: z.string().optional(),
+  // ── AI assistant (chat + anonymity check), Groq free tier ──
+  GROQ_API_KEY: z.string().optional(),
+  AI_CHAT_MODEL: z.string().default('openai/gpt-oss-120b'),
+  AI_VISION_MODEL: z.string().default('qwen/qwen3.8-27b'), // reads pictures attached to chat messages
+  AI_TRANSCRIBE_MODEL: z.string().default('whisper-large-v3-turbo'), // voice input → text
+  AI_TITLE_MODEL: z.string().default('openai/gpt-oss-20b'), // small, fast model that names new chats
+  AI_CHAT_PER_DAY: z.coerce.number().int().min(0).max(1000).default(20), // default only — admin → Settings → AI // per user, chat + checks together
   // Run the background worker inside the API process (handy in development; use `npm run worker` in production)
   WORKER_IN_PROCESS: z.enum(['true', 'false']).default('false'),
   // Keep-alive self-ping (Render free plan sleeps after ~15 min without requests). On by default in production

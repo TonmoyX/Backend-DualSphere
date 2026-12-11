@@ -23,6 +23,8 @@ import { investigationService } from '../services/investigation.service.js';
 import { mediaService } from '../services/media.service.js';
 import { adminPurge, moderationService } from '../services/moderation.service.js';
 import { getSettings, updateSettings } from '../services/settings.service.js';
+import { one, query } from '../config/db.js';
+import { aiChatProvider } from '../lib/ai-chat.js';
 import * as v from '../validators/index.js';
 import { verificationService } from '../services/verification.service.js';
 
@@ -386,6 +388,29 @@ adminRoutes.put('/settings', requirePermission('settings.manage'), validate({ bo
     metadata: { sections: Object.keys(req.body), before: Object.fromEntries(Object.keys(req.body).map((k) => [k, (before as any)[k]])) },
   });
   res.json(after);
+});
+
+/** AI assistant usage — counts only. Chat text and pictures are private to each person and never shown here. */
+adminRoutes.get('/ai/stats', requirePermission('settings.manage'), async (_req, res) => {
+  const [today, week, chats, provider] = await Promise.all([
+    one<{ requests: number; users: number; capped: number }>(
+      `SELECT coalesce(sum(count), 0)::int AS requests, count(*)::int AS users,
+              count(*) FILTER (WHERE count >= $1)::int AS capped
+       FROM ai_usage WHERE day = CURRENT_DATE`,
+      [getSettings().ai.perDay],
+    ),
+    query<{ day: string; requests: number; users: number }>(
+      `SELECT to_char(d, 'YYYY-MM-DD') AS day, coalesce(sum(u.count), 0)::int AS requests, count(u.user_id)::int AS users
+       FROM generate_series(CURRENT_DATE - 6, CURRENT_DATE, interval '1 day') d
+       LEFT JOIN ai_usage u ON u.day = d::date GROUP BY d ORDER BY d`,
+    ),
+    one<{ chats: number; messages: number; owners: number }>(
+      `SELECT (SELECT count(*) FROM ai_chats)::int AS chats, (SELECT count(*) FROM ai_messages)::int AS messages,
+              (SELECT count(DISTINCT user_id) FROM ai_chats)::int AS owners`,
+    ),
+    Promise.resolve(aiChatProvider),
+  ]);
+  res.json({ provider, today, last7Days: week.rows, saved: chats });
 });
 
 adminRoutes.get('/media', requirePermission('media.view'), validate({ query: v.adminListQuery.extend({ kind: z.enum(['image', 'video']).optional() }) }), async (req, res) => {
