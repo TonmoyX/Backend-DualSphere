@@ -105,6 +105,12 @@ const schema = z.object({
   FFMPEG_PATH: z.string().optional(),
   // Run the background worker inside the API process (handy in development; use `npm run worker` in production)
   WORKER_IN_PROCESS: z.enum(['true', 'false']).default('false'),
+  // Keep-alive self-ping (Render free plan sleeps after ~15 min without requests). On by default in production
+  // when a public https URL is known; KEEP_ALIVE=false turns it off.
+  KEEP_ALIVE: z.enum(['true', 'false', '']).optional(),
+  KEEP_ALIVE_URL: z.string().url().optional(), // defaults to RENDER_EXTERNAL_URL, then PUBLIC_API_URL
+  KEEP_ALIVE_MINUTES: z.coerce.number().int().min(1).max(14).default(10),
+  RENDER_EXTERNAL_URL: z.string().optional(), // set by Render itself
 });
 
 const parsed = schema.safeParse(process.env);

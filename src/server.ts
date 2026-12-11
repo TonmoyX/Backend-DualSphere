@@ -5,6 +5,7 @@ import { connectRedis } from './config/redis.js';
 import { createApp } from './app.js';
 import { logger } from './lib/logger.js';
 import { initRealtime } from './lib/realtime.js';
+import { startKeepAlive } from './lib/keep-alive.js';
 import { storageDriver } from './lib/storage.js';
 import { initLimiters } from './middleware/rateLimit.middleware.js';
 import { mediaService } from './services/media.service.js';
@@ -41,6 +42,7 @@ async function main() {
 
   server.listen(env.PORT, () => {
     logger.info(`🚀 DualSphere API on http://localhost:${env.PORT}  (storage: ${storageDriver})`);
+    startKeepAlive(); // Render free plan: don't fall asleep between visitors
   });
 
   const shutdown = async (sig: string) => {
