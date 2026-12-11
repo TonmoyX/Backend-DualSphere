@@ -53,19 +53,50 @@ const CHECK_SCHEMA = {
 
 export type AnonCheck = { risky: boolean; items: { quote: string; reason: string }[]; suggestion: string };
 
-async function groq(body: Record<string, unknown>, signal?: AbortSignal) {
-  const res = await fetch(GROQ_URL, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: env.AI_CHAT_MODEL, ...body }),
-    signal,
-  });
+// ── "Under maintenance": when the provider says we're over our limit (429) or is down (5xx / unreachable), that model
+//    rests until the provider's retry-after has passed. People then see a calm maintenance notice instead of errors. ──
+const pausedUntil = new Map<string, number>();
+/** Milliseconds until this model can be used again (0 = ready). */
+export const aiPausedFor = (model: string) => Math.max(0, (pausedUntil.get(model) ?? 0) - Date.now());
+function rest(model: string, status: number, retryAfter: string | null) {
+  const sec = Number(retryAfter);
+  // limits: wait what the provider asks (at least 30 s, at most an hour, then try again); outages: 30 s
+  const ms = status === 429 ? Math.min(Math.max(Number.isFinite(sec) && sec > 0 ? sec * 1000 : 60_000, 30_000), 3_600_000) : 30_000;
+  pausedUntil.set(model, Math.max(pausedUntil.get(model) ?? 0, Date.now() + ms));
+  logger.warn({ model, status, restSeconds: Math.round(ms / 1000) }, 'AI: provider unavailable — showing maintenance');
+}
+/** Thrown when the provider can't serve us right now (limit or outage). */
+export const AI_MAINTENANCE = 'AI_MAINTENANCE';
+
+async function groqFetch(url: string, model: string, init: RequestInit) {
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch (err) {
+    if ((init.signal as AbortSignal | undefined)?.aborted) throw err;
+    rest(model, 503, null);
+    throw new Error(AI_MAINTENANCE);
+  }
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
-    logger.warn({ status: res.status, detail: detail.slice(0, 300) }, 'Groq request failed');
-    throw new Error(res.status === 429 ? 'AI_BUSY' : 'AI_FAILED');
+    logger.warn({ status: res.status, model, detail: detail.slice(0, 300) }, 'Groq request failed');
+    if (res.status === 429 || res.status >= 500) {
+      rest(model, res.status, res.headers.get('retry-after'));
+      throw new Error(AI_MAINTENANCE);
+    }
+    throw new Error('AI_FAILED');
   }
   return res;
+}
+
+async function groq(body: Record<string, unknown>, signal?: AbortSignal) {
+  const model = String(body.model ?? env.AI_CHAT_MODEL);
+  return groqFetch(GROQ_URL, model, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...body, model }),
+    signal,
+  });
 }
 
 /** The reasoning switches differ per model family (gpt-oss vs. Qwen); the thinking itself is never shown. */
@@ -128,16 +159,12 @@ export async function transcribe(audio: Buffer, mime: string): Promise<string> {
   form.append('file', new Blob([new Uint8Array(audio)], { type: mime }), `voice.${ext}`);
   form.append('model', env.AI_TRANSCRIBE_MODEL);
   form.append('response_format', 'json');
-  const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+  const res = await groqFetch('https://api.groq.com/openai/v1/audio/transcriptions', env.AI_TRANSCRIBE_MODEL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${env.GROQ_API_KEY}` },
     body: form,
     signal: AbortSignal.timeout(60_000),
   });
-  if (!res.ok) {
-    logger.warn({ status: res.status, detail: (await res.text().catch(() => '')).slice(0, 300) }, 'Groq transcription failed');
-    throw new Error(res.status === 429 ? 'AI_BUSY' : 'AI_FAILED');
-  }
   return String((await res.json())?.text ?? '').trim();
 }
 

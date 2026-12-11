@@ -1,7 +1,8 @@
 import express, { Router, type Response } from 'express';
 import { z } from 'zod';
 import { one, query } from '../config/db.js';
-import { aiChatEnabled, anonymityCheck, chatStream, chatTitle, describeImage, transcribe, type ChatTurn, type ModelTurn } from '../lib/ai-chat.js';
+import { AI_MAINTENANCE, aiChatEnabled, aiPausedFor, anonymityCheck, chatStream, chatTitle, describeImage, transcribe, type ChatTurn, type ModelTurn } from '../lib/ai-chat.js';
+import { env } from '../config/env.js';
 import { AppError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { getObject } from '../lib/storage.js';
@@ -17,6 +18,11 @@ export const aiRoutes = Router();
 
 const cfg = () => getSettings().ai;
 const unavailable = () => new AppError(503, 'AI_UNAVAILABLE', 'The AI assistant is not available right now');
+// Provider limit reached or provider down → a calm, professional notice instead of an error
+const MAINTENANCE_TEXT = 'DualSphere AI is under maintenance right now. Please check back in a little while.';
+const maintenance = () => new AppError(503, AI_MAINTENANCE, MAINTENANCE_TEXT);
+/** The model this tool runs on — when it's resting, the tool shows as under maintenance. */
+const modelOf = (tool?: 'images' | 'voice' | 'anonCheck') => (tool === 'voice' ? env.AI_TRANSCRIBE_MODEL : cfg().chatModel);
 /** The assistant (and each tool) is on only with a provider key AND the admin switches on. */
 function requireOn(tool?: 'images' | 'voice' | 'anonCheck') {
   const c = cfg();
@@ -24,6 +30,7 @@ function requireOn(tool?: 'images' | 'voice' | 'anonCheck') {
   if (tool === 'images' && !c.imagesEnabled) throw new AppError(403, 'AI_IMAGES_OFF', 'Pictures are turned off for the AI right now');
   if (tool === 'voice' && !c.voiceEnabled) throw new AppError(403, 'AI_VOICE_OFF', 'Voice input is turned off right now');
   if (tool === 'anonCheck' && !c.anonCheckEnabled) throw new AppError(403, 'AI_CHECK_OFF', 'The anonymity check is turned off right now');
+  if (aiPausedFor(modelOf(tool)) > 0 || (tool === 'images' && aiPausedFor(c.visionModel) > 0)) throw maintenance();
 }
 
 /** Uses one of today's AI requests. Returns how many are left, or null when the daily limit is reached. */
@@ -42,7 +49,9 @@ const giveBack = (userId: string) =>
   one('UPDATE ai_usage SET count = GREATEST(count - 1, 0) WHERE user_id = $1 AND day = CURRENT_DATE', [userId]).catch(() => {});
 
 const limitReached = () => new AppError(429, 'AI_LIMIT', `You've used today's ${cfg().perDay} AI requests — try again tomorrow`);
-const aiBusyText = (err: unknown) => ((err as Error).message === 'AI_BUSY' ? 'The AI is busy right now — try again in a minute' : 'The AI could not answer — try again');
+/** What a failed answer looks like to the person: maintenance when the provider is resting, otherwise a plain retry. */
+const failedEvent = (err: unknown) =>
+  (err as Error).message === AI_MAINTENANCE ? { error: MAINTENANCE_TEXT, code: AI_MAINTENANCE } : { error: 'The AI could not answer — try again', code: 'AI_FAILED' };
 
 aiRoutes.get('/status', requireAuth, async (req, res) => {
   const c = cfg();
@@ -57,6 +66,9 @@ aiRoutes.get('/status', requireAuth, async (req, res) => {
     maxImages: c.maxImagesPerMessage,
     voice: c.voiceEnabled,
     anonCheck: c.anonCheckEnabled,
+    // provider limit/outage: clients show "under maintenance" and check again after this many seconds
+    maintenance: on && aiPausedFor(c.chatModel) > 0,
+    retryIn: Math.ceil(aiPausedFor(c.chatModel) / 1000),
   });
 });
 
@@ -105,6 +117,7 @@ async function describeNew(chatIdValue: string, turns: (StoredTurn & { id: strin
       const buf = await getObject(md?.key ?? r.object_key, r.storage);
       img.desc = await describeImage(`data:${md?.mime ?? r.mime};base64,${buf.toString('base64')}`, cfg().visionModel, question);
     } catch (err) {
+      if ((err as Error).message === AI_MAINTENANCE) throw err; // not saved: it's read again once the AI is back
       logger.warn({ err }, 'AI: could not read an attached picture');
       img.desc = '(the picture could not be read)';
     }
@@ -143,7 +156,7 @@ aiRoutes.post('/chat', requireAuth, validate({ body: chatSchema }), async (req, 
     send({ done: true, remaining });
   } catch (err) {
     if (!wrote) await giveBack(req.user!.id);
-    if (!signal.aborted) send({ error: aiBusyText(err) });
+    if (!signal.aborted) send(failedEvent(err));
   }
   res.end();
 });
@@ -328,7 +341,7 @@ aiRoutes.post('/chats/messages', requireAuth, validate({ body: sendSchema }), as
   const title = isFirst ? await chatTitle(all[0].content || 'Picture') : null;
   await query(`UPDATE ai_chats SET updated_at = now()${title ? ', title = $2' : ''} WHERE id = $1`, title ? [chat.id, title] : [chat.id]);
   if (!signal.aborted) {
-    if (failed && !reply) send({ error: aiBusyText(failed) });
+    if (failed && !reply) send(failedEvent(failed));
     else send({ done: true, remaining: reply ? remaining : remaining + 1, assistantMessage: reply, title });
   }
   res.end();
@@ -348,7 +361,7 @@ aiRoutes.post(
     try {
       res.json({ text: await transcribe(req.body, mime) });
     } catch (err) {
-      throw (err as Error).message === 'AI_BUSY' ? new AppError(503, 'AI_BUSY', 'The AI is busy right now — try again in a minute') : new AppError(502, 'AI_FAILED', 'Could not understand the recording — try again');
+      throw (err as Error).message === AI_MAINTENANCE ? maintenance() : new AppError(502, 'AI_FAILED', 'Could not understand the recording — try again');
     }
   },
 );
@@ -363,6 +376,6 @@ aiRoutes.post('/anon-check', requireAuth, validate({ body: checkSchema }), async
     res.json({ ...(await anonymityCheck(req.body.text, cfg().chatModel)), remaining });
   } catch (err) {
     await giveBack(req.user!.id);
-    throw (err as Error).message === 'AI_BUSY' ? new AppError(503, 'AI_BUSY', 'The AI is busy right now — try again in a minute') : new AppError(502, 'AI_FAILED', 'The check could not run — try again');
+    throw (err as Error).message === AI_MAINTENANCE ? maintenance() : new AppError(502, 'AI_FAILED', 'The check could not run — try again');
   }
 });
