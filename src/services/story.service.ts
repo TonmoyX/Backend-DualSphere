@@ -7,10 +7,9 @@ import { assertVerifiedEmail } from '../lib/verified.js';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { emit } from '../lib/realtime.js';
-import { deleteObject } from '../lib/storage.js';
 import { cleanText } from '../lib/text.js';
 import type { AuthUser } from '../types/index.js';
-import { mediaService } from './media.service.js';
+import { deleteMediaFiles, mediaService } from './media.service.js';
 import { messageService } from './message.service.js';
 
 /** SQL predicate: can $1 (viewer) see story `s`? */
@@ -35,6 +34,9 @@ function serialize(r: any, viewerId: string) {
     id: r.id,
     kind: r.kind as 'image' | 'video' | 'text',
     mediaUrl: r.media_url,
+    // Optimised copies made on the device: still frame shown while a video loads, 360p for slow networks
+    posterUrl: (r.media_variants?.poster?.url ?? null) as string | null,
+    sdUrl: (r.media_variants?.sd?.url ?? null) as string | null,
     text: r.text,
     background: r.background,
     audience: r.audience as 'friends' | 'public',
@@ -88,7 +90,8 @@ export const storyService = {
       `SELECT s.*, u.username, u.display_name, u.avatar_url, u.is_verified,
               EXISTS (SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = $1) AS seen,
               (SELECT v.reaction FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = $1) AS my_reaction,
-              (SELECT count(*)::int FROM story_views v WHERE v.story_id = s.id) AS view_count
+              (SELECT count(*)::int FROM story_views v WHERE v.story_id = s.id) AS view_count,
+              (SELECT md.variants FROM media md WHERE md.id = s.media_id) AS media_variants
          FROM stories s JOIN users u ON u.id = s.author_id
         WHERE u.is_banned = false AND ${VISIBLE}
         ORDER BY s.created_at ASC
@@ -162,7 +165,7 @@ export const storyService = {
     if (s.media_id) {
       const m = await one('SELECT object_key, storage FROM media WHERE id = $1', [s.media_id]);
       await query('DELETE FROM media WHERE id = $1', [s.media_id]);
-      if (m) await deleteObject(m.object_key, m.storage);
+      if (m) await deleteMediaFiles(m.object_key, m.storage);
     }
     emit.user(ownerId, 'story:update', { authorId: ownerId });
   },
@@ -175,7 +178,7 @@ export const storyService = {
     for (const r of rows) {
       if (!r.media_id) continue;
       const m = await one('DELETE FROM media WHERE id = $1 RETURNING object_key, storage', [r.media_id]);
-      if (m) await deleteObject(m.object_key, m.storage);
+      if (m) await deleteMediaFiles(m.object_key, m.storage);
     }
     if (rows.length) logger.info(`Purged ${rows.length} expired stories`);
   },

@@ -1,9 +1,9 @@
 import { one, query } from '../config/db.js';
 import { AppError, forbidden, notFound } from '../lib/errors.js';
-import { deleteObject } from '../lib/storage.js';
 import type { AuthUser } from '../types/index.js';
 import { auditService } from './audit.service.js';
 import { identityService } from './identity.service.js';
+import { deleteMediaFiles } from './media.service.js';
 
 /**
  * Admin investigations — disclosed to users in the Privacy Policy.
@@ -218,7 +218,7 @@ export async function purgeMessageArchive() {
     const used = await one(`SELECT 1 FROM messages WHERE media @> jsonb_build_array(jsonb_build_object('id', $1::text)) LIMIT 1`, [f.mediaId]);
     if (used) continue;
     await query('DELETE FROM media WHERE id = $1 AND message_id IS NULL', [f.mediaId]);
-    await deleteObject(f.objectKey, f.storage).catch(() => {});
+    await deleteMediaFiles(f.objectKey, f.storage);
   }
   await query(`DELETE FROM message_edits WHERE edited_at < now() - ($1 || ' days')::interval`, [String(RETENTION_DAYS)]);
 }

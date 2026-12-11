@@ -54,9 +54,46 @@ export function sniff(buf: Buffer): string | null {
   return null;
 }
 
+// ── Optimised copies made on the device (see migration 054) ──
+type VariantName = 'md' | 'sd' | 'poster';
+type StoredVariant = { key: string; url: string; mime: string; size: number };
+type Variants = { w?: number; h?: number; dur?: number } & Partial<Record<VariantName, StoredVariant>>;
+const VARIANT_NAMES: VariantName[] = ['md', 'sd', 'poster'];
+/** Which copies each kind may carry, and in which formats. */
+const VARIANT_RULES: Record<'image' | 'video', Partial<Record<VariantName, string[]>>> = {
+  image: { md: ['image/webp', 'image/jpeg'] },
+  video: { sd: ['video/mp4'], poster: ['image/webp', 'image/jpeg'] },
+};
+/** Every key a copy can have — used to delete copies when only the main key is known. */
+const DERIVED_SUFFIXES = ['-md.webp', '-md.jpg', '-sd.mp4', '-poster.webp', '-poster.jpg'];
+const baseOf = (key: string) => key.replace(/\.[a-z0-9]+$/i, '');
+
+/** Delete a stored file together with its optimised copies (missing copies are ignored). */
+export async function deleteMediaFiles(key: string, storage: 'r2' | 'local') {
+  await deleteObject(key, storage).catch(() => {});
+  if (!/\.(jpe?g|png|webp|gif|avif|mp4|webm|mov)$/i.test(key)) return;
+  const base = baseOf(key);
+  await Promise.all(DERIVED_SUFFIXES.map((sfx) => deleteObject(base + sfx, storage).catch(() => {})));
+}
+
+/** Public URLs of the copies (keys/sizes stay server-side). */
+function publicVariants(v: Variants | null | undefined) {
+  if (!v) return {};
+  const out: { w?: number; h?: number; dur?: number; md?: string; sd?: string; poster?: string } = {};
+  if (v.w && v.h) { out.w = v.w; out.h = v.h; }
+  if (v.dur) out.dur = v.dur;
+  for (const n of VARIANT_NAMES) if (v[n]?.url) out[n] = v[n]!.url;
+  return out;
+}
+
+/** The snapshot stored in posts.media / messages.media. */
+export function mediaJson(m: { id: string; url: string; kind: string; mime: string; variants?: Variants | null }) {
+  return { id: m.id, url: m.url, type: m.kind, mime: m.mime, ...publicVariants(m.variants) };
+}
+
 const mapMedia = (m: any) => ({
   id: m.id, url: m.url, kind: m.kind, mime: m.mime, size: Number(m.size_bytes), status: m.status, purpose: m.purpose,
-  storage: m.storage, createdAt: m.created_at, postId: m.post_id, ownerId: m.owner_id,
+  storage: m.storage, createdAt: m.created_at, postId: m.post_id, ownerId: m.owner_id, ...publicVariants(m.variants),
 });
 
 /**
@@ -85,7 +122,7 @@ export async function deleteEmptyPosts(postIds: string[]) {
       if (p.visibility === 'identity' && p.author_id) await query('UPDATE users SET post_count = GREATEST(post_count - 1, 0) WHERE id = $1', [p.author_id]);
       emit.feed('post:removed', { id: p.id });
     }
-    for (const f of files) await deleteObject(f.object_key, f.storage).catch(() => {});
+    for (const f of files) await deleteMediaFiles(f.object_key, f.storage);
   }
   return rows.map((r) => r.id);
 }
@@ -107,7 +144,15 @@ function uploadBase(requestBase?: string) {
 
 export const mediaService = {
   /** Step 1: reserve an object key and return a direct-upload URL (R2 presigned PUT, or signed local URL). */
-  async presign(userId: string, input: { filename: string; contentType: string; size: number; purpose: 'post' | 'avatar' | 'cover' | 'message' | 'story' | 'community' | 'ad' | 'group' }, requestBase?: string) {
+  async presign(
+    userId: string,
+    input: {
+      filename: string; contentType: string; size: number; purpose: 'post' | 'avatar' | 'cover' | 'message' | 'story' | 'community' | 'ad' | 'group';
+      meta?: { w?: number; h?: number; dur?: number };
+      variants?: { name: VariantName; contentType: string; size: number }[];
+    },
+    requestBase?: string,
+  ) {
     const s = getSettings();
     if (!s.features.mediaUploadsEnabled) throw forbidden('UPLOADS_DISABLED', 'Media uploads are disabled');
     const info = MIME[input.contentType];
@@ -125,22 +170,56 @@ export const mediaService = {
     const key = `${input.purpose}/${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${randomToken(18)}.${info.ext}`;
     const url = publicUrlFor(key);
 
+    // Optimised copies: same base key, own suffix, own size limit
+    const stored: Variants = {};
+    if (input.meta?.w && input.meta?.h) { stored.w = input.meta.w; stored.h = input.meta.h; }
+    if (input.meta?.dur && info.kind !== 'image') stored.dur = Math.round(input.meta.dur * 10) / 10;
+    const wanted = input.variants ?? [];
+    if (wanted.length) {
+      const rules = info.kind === 'image' || info.kind === 'video' ? VARIANT_RULES[info.kind] : {};
+      const seen = new Set<string>();
+      for (const v of wanted) {
+        const allowed = rules[v.name];
+        if (!allowed?.includes(v.contentType) || seen.has(v.name)) throw badRequest('BAD_VARIANT', `Unsupported ${v.name} copy`);
+        seen.add(v.name);
+        const vMax = (v.name === 'sd' ? s.limits.maxVideoMb : s.limits.maxImageMb) * 1024 * 1024;
+        if (v.size > vMax) throw badRequest('TOO_LARGE', 'Optimised copy too large');
+        const vKey = `${baseOf(key)}-${v.name}.${MIME[v.contentType].ext}`;
+        stored[v.name] = { key: vKey, url: publicUrlFor(vKey), mime: v.contentType, size: v.size };
+      }
+    }
+    const hasVariants = Object.keys(stored).length > 0;
+
     const m = await one<{ id: string }>(
-      `INSERT INTO media (owner_id, storage, object_key, url, mime, kind, purpose, size_bytes)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-      [userId, storageDriver, key, url, input.contentType, info.kind, input.purpose, input.size],
+      `INSERT INTO media (owner_id, storage, object_key, url, mime, kind, purpose, size_bytes, variants)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [userId, storageDriver, key, url, input.contentType, info.kind, input.purpose, input.size, hasVariants ? JSON.stringify(stored) : null],
     );
 
     // R2 direct upload needs a bucket CORS rule; by default the browser uploads to the API, which writes to R2
-    const uploadUrl = storageDriver === 'r2' && env.R2_DIRECT_UPLOAD === 'true'
-      ? await presignPut(key, input.contentType, input.size)
-      : `${uploadBase(requestBase)}/api/v1/media/local-upload?token=${encodeURIComponent(signUploadToken(key, m!.id, maxBytes, input.contentType))}`;
+    const direct = storageDriver === 'r2' && env.R2_DIRECT_UPLOAD === 'true';
+    const target = async (k: string, mime: string, size: number, max: number, variant?: VariantName) => ({
+      uploadUrl: direct
+        ? await presignPut(k, mime, size)
+        : `${uploadBase(requestBase)}/api/v1/media/local-upload?token=${encodeURIComponent(signUploadToken(k, m!.id, max, mime, variant))}`,
+      method: 'PUT' as const,
+      headers: { 'Content-Type': mime },
+    });
 
-    return { mediaId: m!.id, uploadUrl, method: 'PUT' as const, headers: { 'Content-Type': input.contentType }, publicUrl: url, storage: storageDriver };
+    const main = await target(key, input.contentType, input.size, maxBytes);
+    const variantTargets: Partial<Record<VariantName, Awaited<ReturnType<typeof target>> & { publicUrl: string }>> = {};
+    for (const n of VARIANT_NAMES) {
+      const v = stored[n];
+      if (!v) continue;
+      const vMax = (n === 'sd' ? s.limits.maxVideoMb : s.limits.maxImageMb) * 1024 * 1024;
+      variantTargets[n] = { ...(await target(v.key, v.mime, v.size, vMax, n)), publicUrl: v.url };
+    }
+
+    return { mediaId: m!.id, ...main, publicUrl: url, storage: storageDriver, variants: variantTargets };
   },
 
   /** Receive raw bytes via the API (mirrors an R2 PUT) and store them in R2 or on local disk. Contents are sniffed first. */
-  async receiveLocal(token: { key: string; mid: string; max: number; mime: string }, contentType: string | undefined, body: Buffer) {
+  async receiveLocal(token: { key: string; mid: string; max: number; mime: string; v?: string }, contentType: string | undefined, body: Buffer) {
     if (!Buffer.isBuffer(body) || body.length === 0) throw badRequest('EMPTY_UPLOAD', 'No file received');
     if (body.length > token.max) throw badRequest('TOO_LARGE', 'File too large');
     if (contentType?.split(';')[0] !== token.mime) throw badRequest('TYPE_MISMATCH', 'Content-Type mismatch');
@@ -149,7 +228,8 @@ export const mediaService = {
     const m = await one<{ storage: 'r2' | 'local' }>('SELECT storage FROM media WHERE id = $1', [token.mid]);
     if (!m) throw notFound('Media');
     await putObject(token.key, body, token.mime, m.storage);
-    await query('UPDATE media SET size_bytes = $2 WHERE id = $1', [token.mid, body.length]);
+    // Copies are counted at complete(); only the main file sets the size here
+    if (!token.v) await query('UPDATE media SET size_bytes = $2 WHERE id = $1', [token.mid, body.length]);
   },
 
   /** Step 2: confirm the object landed in storage, then mark it ready. */
@@ -162,18 +242,40 @@ export const mediaService = {
     const s = getSettings();
     const max = (m.kind === 'image' ? s.limits.maxImageMb : m.kind === 'audio' ? AUDIO_MAX_MB : s.limits.maxVideoMb) * 1024 * 1024;
     if (head.size > max) {
-      await deleteObject(m.object_key, m.storage);
+      await deleteMediaFiles(m.object_key, m.storage);
       await query('DELETE FROM media WHERE id = $1', [mediaId]);
       throw badRequest('TOO_LARGE', 'File too large');
     }
-    const { rows } = await query(`UPDATE media SET status = 'ready', size_bytes = $2 WHERE id = $1 RETURNING *`, [mediaId, head.size]);
+    // Keep only the copies that really arrived (a failed copy just means the main file is used)
+    let total = head.size;
+    let variants: Variants | null = m.variants ?? null;
+    if (variants) {
+      for (const n of VARIANT_NAMES) {
+        const v = variants[n];
+        if (!v) continue;
+        const vh = await headObject(v.key, m.storage);
+        const vMax = (n === 'sd' ? s.limits.maxVideoMb : s.limits.maxImageMb) * 1024 * 1024;
+        if (!vh || vh.size === 0 || vh.size > vMax) {
+          if (vh) await deleteObject(v.key, m.storage).catch(() => {});
+          delete variants[n];
+        } else {
+          v.size = vh.size;
+          total += vh.size;
+        }
+      }
+      if (!Object.keys(variants).length) variants = null;
+    }
+    const { rows } = await query(
+      `UPDATE media SET status = 'ready', size_bytes = $2, variants = $3 WHERE id = $1 RETURNING *`,
+      [mediaId, total, variants ? JSON.stringify(variants) : null],
+    );
     return mapMedia(rows[0]);
   },
 
   async claimable(ids: string[], userId: string, purpose: 'post' | 'message' | 'story' = 'post') {
     if (ids.length === 0) return [];
     const { rows } = await query(
-      `SELECT id, url, kind, mime FROM media WHERE id = ANY($1::uuid[]) AND owner_id = $2 AND status = 'ready' AND purpose = $3`,
+      `SELECT id, url, kind, mime, variants FROM media WHERE id = ANY($1::uuid[]) AND owner_id = $2 AND status = 'ready' AND purpose = $3`,
       [ids, userId, purpose],
     );
     if (rows.length !== new Set(ids).size) throw badRequest('INVALID_MEDIA', 'One or more attachments are invalid or still uploading');
@@ -202,12 +304,12 @@ export const mediaService = {
   async claimableForAd(ids: string[], userId: string) {
     if (ids.length === 0) return [];
     const { rows } = await query(
-      `SELECT id, url, kind, mime FROM media WHERE id = ANY($1::uuid[]) AND owner_id = $2 AND status IN ('ready','attached') AND purpose = 'ad' AND kind IN ('image','video')`,
+      `SELECT id, url, kind, mime, variants FROM media WHERE id = ANY($1::uuid[]) AND owner_id = $2 AND status IN ('ready','attached') AND purpose = 'ad' AND kind IN ('image','video')`,
       [ids, userId],
     );
     if (rows.length !== new Set(ids).size) throw badRequest('INVALID_MEDIA', 'One or more ad files are invalid or still uploading');
     await query(`UPDATE media SET status = 'attached' WHERE id = ANY($1::uuid[])`, [ids]);
-    return ids.map((id) => { const r = rows.find((x) => x.id === id)!; return { id: r.id, url: r.url, type: r.kind, mime: r.mime }; });
+    return ids.map((id) => mediaJson(rows.find((x) => x.id === id)!));
   },
 
   /** Business logo (purpose "ad", image). */
@@ -262,7 +364,7 @@ export const mediaService = {
     );
     if (used) return;
     await query('DELETE FROM media WHERE id = $1', [m.id]);
-    await deleteObject(m.object_key, m.storage);
+    await deleteMediaFiles(m.object_key, m.storage);
   },
 
   // ── admin ──
@@ -279,7 +381,7 @@ export const mediaService = {
   async adminDelete(mediaId: string) {
     const m = await one('SELECT * FROM media WHERE id = $1', [mediaId]);
     if (!m) throw notFound('Media');
-    await deleteObject(m.object_key, m.storage);
+    await deleteMediaFiles(m.object_key, m.storage);
     // Take the file out of every post that shows it (its own post, and e.g. "updated profile picture" posts)
     const { rows: touched } = await query<{ id: string }>(
       `UPDATE posts SET media = coalesce((SELECT jsonb_agg(x) FROM jsonb_array_elements(media) x WHERE x->>'id' <> $2 AND x->>'url' <> $3), '[]'::jsonb)
@@ -298,7 +400,7 @@ export const mediaService = {
   /** Background job: drop abandoned uploads older than 24h. */
   async cleanupPending() {
     const { rows } = await query(`DELETE FROM media WHERE status = 'pending' AND created_at < now() - interval '24 hours' RETURNING object_key, storage`);
-    for (const r of rows) await deleteObject(r.object_key, r.storage);
+    for (const r of rows) await deleteMediaFiles(r.object_key, r.storage);
     if (rows.length) logger.info(`Cleaned ${rows.length} abandoned uploads`);
   },
 };

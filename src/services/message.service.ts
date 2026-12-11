@@ -12,7 +12,7 @@ import { emit, forgetMembership, isOnline } from '../lib/realtime.js';
 import { cleanText } from '../lib/text.js';
 import type { AuthUser } from '../types/index.js';
 import { auditService } from './audit.service.js';
-import { mediaService } from './media.service.js';
+import { deleteMediaFiles, mediaJson, mediaService } from './media.service.js';
 import { areFriends, friendService } from './friend.service.js';
 import { getSettings } from './settings.service.js';
 
@@ -518,7 +518,7 @@ export const messageService = {
         [
           conversationId, user.id, kind, content,
           JSON.stringify(media.map((m) => ({
-            id: m.id, url: m.url, type: m.kind, mime: m.mime,
+            ...mediaJson(m),
             ...(m.kind === 'audio' && input.voiceDuration ? { duration: Math.min(Math.round(input.voiceDuration * 10) / 10, 3600) } : {}),
           }))),
           input.replyToId ?? null,

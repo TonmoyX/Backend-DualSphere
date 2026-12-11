@@ -47,8 +47,9 @@ export function verifyMfaChallenge(token: string): string | null {
 }
 
 /** Signed short-lived token for local-disk upload URLs (mirrors R2 presigned PUT). */
-export function signUploadToken(key: string, mediaId: string, maxBytes: number, mime: string): string {
-  return jwt.sign({ key, mid: mediaId, max: maxBytes, mime, typ: 'upload' }, env.JWT_REFRESH_SECRET, {
+/** `variant`: the upload is an optimised copy (md / sd / poster) of the media row, not its main file. */
+export function signUploadToken(key: string, mediaId: string, maxBytes: number, mime: string, variant?: string): string {
+  return jwt.sign({ key, mid: mediaId, max: maxBytes, mime, typ: 'upload', ...(variant ? { v: variant } : {}) }, env.JWT_REFRESH_SECRET, {
     algorithm: 'HS256',
     expiresIn: '10m',
   });
@@ -57,7 +58,7 @@ export function signUploadToken(key: string, mediaId: string, maxBytes: number, 
 export function verifyUploadToken(token: string) {
   try {
     const p = jwt.verify(token, env.JWT_REFRESH_SECRET, { algorithms: ['HS256'] }) as {
-      key: string; mid: string; max: number; mime: string; typ: string;
+      key: string; mid: string; max: number; mime: string; typ: string; v?: string;
     };
     return p.typ === 'upload' ? p : null;
   } catch {

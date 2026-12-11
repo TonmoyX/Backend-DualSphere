@@ -3,12 +3,12 @@ import { AppError, badRequest, forbidden, notFound } from '../lib/errors.js';
 import { emit, joinAnonPostRoom } from '../lib/realtime.js';
 import { hydratePosts } from './feed.service.js';
 import { cleanText } from '../lib/text.js';
+import { publicMediaItem } from '../lib/serialize.js';
 import type { AuthUser, Visibility } from '../types/index.js';
 import { abuseService } from './abuse.service.js';
 import { auditService } from './audit.service.js';
 import { identityService } from './identity.service.js';
-import { mediaService } from './media.service.js';
-import { deleteObject } from '../lib/storage.js';
+import { deleteMediaFiles, mediaJson, mediaService } from './media.service.js';
 import { notificationService } from './notification.service.js';
 import { getSettings } from './settings.service.js';
 import { announceCommunityPost, assertCommunityPostVisible, preparePostInCommunity } from './community.service.js';
@@ -124,7 +124,7 @@ export const postService = {
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
         [
           content,
-          JSON.stringify(media.map((m) => ({ id: m.id, url: m.url, type: m.kind, mime: m.mime }))),
+          JSON.stringify(media.map(mediaJson)),
           mode,
           mode === 'identity' ? user.id : null, // ← CRITICAL: anonymous posts have NO author
           verdict.hash,
@@ -295,7 +295,7 @@ export const postService = {
     const textChanged = content !== row.content;
 
     // ── Media: work out the final list, what's new and what's dropped ──
-    type Item = { id?: string; url: string; type: 'image' | 'video'; mime?: string };
+    type Item = { id?: string; url: string; type: 'image' | 'video'; mime?: string; [extra: string]: unknown };
     const current: Item[] = Array.isArray(row.media) ? row.media : [];
     let finalMedia = current;
     let added: string[] = [];
@@ -312,7 +312,7 @@ export const postService = {
         const fresh = await mediaService.claimable(added, user.id);
         const byId = new Map<string, Item>([
           ...current.filter((m) => m.id).map((m) => [m.id!, m] as const),
-          ...fresh.map((m) => [m.id as string, { id: m.id, url: m.url, type: m.kind, mime: m.mime }] as const),
+          ...fresh.map((m) => [m.id as string, mediaJson(m) as Item] as const),
         ]);
         finalMedia = want.map((id) => byId.get(id)!);
         dropped = current.filter((m) => !m.id || !want.includes(m.id));
@@ -345,7 +345,7 @@ export const postService = {
         return del;
       });
       // Removed photos/videos are deleted from storage too (same as deleting the post)
-      for (const f of files) await deleteObject(f.object_key, f.storage);
+      for (const f of files) await deleteMediaFiles(f.object_key, f.storage);
       for (const m of dropped.filter((x) => !x.id)) await mediaService.releaseIfUnused(m.url);
       if (verdict?.flags.length) emit.staff('admin:flagged', { postId, flags: verdict.flags });
 
@@ -355,7 +355,7 @@ export const postService = {
         const payload = {
           id: postId,
           content,
-          media: finalMedia.map((m) => ({ id: m.id, url: m.url, type: m.type, mime: m.mime })),
+          media: finalMedia.map(publicMediaItem),
           editedAt: new Date(fresh.edited_at).toISOString(),
         };
         if (row.community_id) emit.community(row.community_id, 'post:update', payload);
@@ -446,7 +446,7 @@ export const postService = {
       }
       return media;
     });
-    for (const f of files) await deleteObject(f.object_key, f.storage);
+    for (const f of files) await deleteMediaFiles(f.object_key, f.storage);
     for (const u of (row.media ?? []) as { url: string }[]) await mediaService.releaseIfUnused(u.url);
     if (row.community_id) emit.community(row.community_id, 'post:removed', { id: postId });
     else emit.feed('post:removed', { id: postId });

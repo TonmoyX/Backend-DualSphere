@@ -133,6 +133,10 @@ export const presignSchema = z.object({
   contentType: z.string().min(3).max(100),
   size: z.number().int().positive(),
   purpose: z.enum(['post', 'avatar', 'cover', 'message', 'story', 'community', 'ad', 'group']).default('post'),
+  // Size of the (already optimised) file — shown before it loads, so the layout doesn't jump
+  meta: z.object({ w: z.number().int().min(1).max(20000), h: z.number().int().min(1).max(20000), dur: z.number().min(0).max(36000) }).partial().optional(),
+  // Smaller copies made on the device and uploaded alongside: md (feed-size photo), sd (360p video), poster (video still)
+  variants: z.array(z.object({ name: z.enum(['md', 'sd', 'poster']), contentType: z.string().min(3).max(100), size: z.number().int().positive() })).max(3).optional(),
 });
 
 // ── moderation / admin ──

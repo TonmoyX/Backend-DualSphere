@@ -15,7 +15,7 @@ export interface PublicAuthor {
 export interface PublicPost {
   id: string;
   content: string;
-  media: { id?: string; url: string; type: 'image' | 'video'; mime?: string }[];
+  media: { id?: string; url: string; type: 'image' | 'video'; mime?: string; w?: number; h?: number; dur?: number; md?: string; sd?: string; poster?: string }[];
   visibility: 'identity' | 'anonymous';
   postType: 'regular' | 'avatar_update' | 'cover_update';
   author: PublicAuthor | null;
@@ -37,12 +37,24 @@ export interface PublicPost {
   tags: { id: string; username: string; displayName: string }[];
 }
 
+/** A photo/video as clients see it: the main file plus optimised copies (feed-size photo, 360p video, still frame). */
+export function publicMediaItem(m: any) {
+  return {
+    id: m.id, url: m.url, type: m.type, mime: m.mime,
+    ...(m.w && m.h ? { w: m.w as number, h: m.h as number } : {}),
+    ...(m.dur ? { dur: m.dur as number } : {}),
+    ...(m.md ? { md: m.md as string } : {}),
+    ...(m.sd ? { sd: m.sd as string } : {}),
+    ...(m.poster ? { poster: m.poster as string } : {}),
+  };
+}
+
 export function publicPost(row: any, opts: { liked?: boolean; owner?: boolean } = {}): PublicPost {
   const isIdentity = row.visibility === 'identity';
   return {
     id: row.id,
     content: row.content,
-    media: Array.isArray(row.media) ? row.media.map((m: any) => ({ id: m.id, url: m.url, type: m.type, mime: m.mime })) : [],
+    media: Array.isArray(row.media) ? row.media.map(publicMediaItem) : [],
     visibility: row.visibility,
     postType: (row.post_type ?? 'regular') as 'regular' | 'avatar_update' | 'cover_update',
     // NEVER expose author for anonymous posts — enforced here AND by a DB CHECK constraint

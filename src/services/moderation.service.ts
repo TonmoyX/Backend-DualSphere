@@ -5,8 +5,7 @@ import { ROLE_RANK, type AuthUser, type Role } from '../types/index.js';
 import { auditService } from './audit.service.js';
 import { notificationService } from './notification.service.js';
 import { messageService } from './message.service.js';
-import { deleteObject } from '../lib/storage.js';
-import { mediaService } from './media.service.js';
+import { deleteMediaFiles, mediaService } from './media.service.js';
 
 export const moderationService = {
   async listReports(status: string | undefined, page: number, limit: number) {
@@ -256,7 +255,7 @@ async function purgePost(postId: string) {
     }
     return media;
   });
-  for (const f of files) await deleteObject(f.object_key, f.storage).catch(() => {});
+  for (const f of files) await deleteMediaFiles(f.object_key, f.storage);
   for (const m of (row.media ?? []) as { url: string }[]) await mediaService.releaseIfUnused(m.url);
   if (row.community_id) emit.community(row.community_id, 'post:removed', { id: postId });
   else emit.feed('post:removed', { id: postId });
@@ -297,7 +296,7 @@ async function purgeMessage(messageId: string) {
     await c.query('DELETE FROM media WHERE id = ANY($1::uuid[])', [rows.map((r) => r.id)]);
     return rows;
   });
-  for (const f of files) await deleteObject(f.object_key, f.storage).catch(() => {});
+  for (const f of files) await deleteMediaFiles(f.object_key, f.storage);
   const { rows: people } = await query<{ user_id: string }>('SELECT user_id FROM conversation_participants WHERE conversation_id = $1', [m.conversation_id]);
   emit.users(people.map((p) => p.user_id), 'dm:deleted', { conversationId: m.conversation_id, messageId });
   return true;
